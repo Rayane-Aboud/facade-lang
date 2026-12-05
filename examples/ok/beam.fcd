@@ -1,0 +1,35 @@
+-- Kinds as a tree: a wall thickness and a beam span are both lengths,
+-- but neither may stand in for the other.
+--
+--   Length ── Thickness ── WallThickness ── ExteriorWallThickness
+--          └─ Span ─────── BeamSpan
+--   Pressure ── Stress ── BendingStress
+--                      └─ YieldStress
+
+kind WallThickness         : Thickness
+kind ExteriorWallThickness : WallThickness
+kind Span                  : Length
+kind BeamSpan              : Span
+kind Stress                : Pressure
+kind BendingStress         : Stress
+kind YieldStress           : Stress
+
+extern beam_depth(BeamSpan) -> Length
+extern wall_mass(Thickness, Area) -> Mass
+
+param wall  : ExteriorWallThickness = 300 mm  where wall > 0 mm
+param span  : BeamSpan              = 6 m     where span > 0 m
+param sigma : BendingStress         = 90 MPa
+param fy    : YieldStress           = 235 MPa where sigma < fy
+
+-- A beam span where a beam span is expected.
+let depth = beam_depth(span)
+
+-- An exterior wall thickness is a Thickness, three levels up the tree.
+let mass  = wall_mass(wall, 12 [m^2])
+
+-- Stays a BeamSpan: adding a plain length keeps the kind.
+let longer = span + 200 mm
+
+-- Comparable: both are a Stress. The result is a Stress, without a warning.
+let margin = fy - sigma

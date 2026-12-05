@@ -1,0 +1,13 @@
+-- expect: E0102
+-- A wall thickness passed where a beam span is required.
+-- Both are lengths, so a unit checker alone would accept it.
+
+kind WallThickness : Thickness
+kind BeamSpan      : Length
+
+extern beam_depth(BeamSpan) -> Length
+
+param wall : WallThickness = 200 mm
+param span : BeamSpan      = 6 m
+
+let depth = beam_depth(wall)

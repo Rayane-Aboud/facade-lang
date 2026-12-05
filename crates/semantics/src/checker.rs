@@ -155,8 +155,10 @@ impl Checker {
         for c in &p.comparisons {
             let lhs = self.quantity_expr(&c.lhs);
             let rhs = self.quantity_expr(&c.rhs);
-            if let (Some((l, _)), Some((r, _))) = (lhs, rhs) {
-                self.same_dimension(&l, &r, c.span.clone());
+            if let (Some((l, _)), Some((r, _))) = (lhs, rhs)
+                && self.same_dimension(&l, &r, c.span.clone()).is_some()
+            {
+                self.unrelated_kinds(&l, &r, "compared", c.span.clone());
             }
         }
     }
@@ -234,14 +236,34 @@ impl Checker {
 
     /// T-Add (also for `-`): equal dimensions, result `τ₁ ⊕ τ₂` (section 2.8).
     fn add(&mut self, a: &Ty, b: &Ty, span: Span) -> Option<Ty> {
-        self.same_dimension(a, b, span)?;
+        self.same_dimension(a, b, span.clone())?;
         Some(match (a, b) {
             // A plain side takes the other side's kind.
             (Ty::Quantity(_), _) => b.clone(),
             (_, Ty::Quantity(_)) => a.clone(),
-            // Two kinds: their join. (Warning W0101 is future work.)
-            _ => self.sig.join(a, b),
+            // Two kinds: their join, with W0101 if it has no kind left.
+            _ => {
+                self.unrelated_kinds(a, b, "added", span);
+                self.sig.join(a, b)
+            }
         })
+    }
+
+    /// W0101 (section 2.8): two kinds whose join is a plain `Q(d)`, so they
+    /// share no declared kind. `WallThickness + BeamSpan` warns;
+    /// `BendingStress < YieldStress` does not, as both are below `Stress`.
+    fn unrelated_kinds(&mut self, a: &Ty, b: &Ty, verb: &str, span: Span) {
+        let (Ty::Kind(_), Ty::Kind(_)) = (a, b) else {
+            return;
+        };
+        let join = self.sig.join(a, b);
+        if let Ty::Quantity(d) = join {
+            let message = format!(
+                "`{a}` and `{b}` are {verb}, but they have no common kind, only the dimension `{d}`; \
+                 declare a kind above both if this is intended"
+            );
+            self.report("W0101", message, span);
+        }
     }
 
     /// T-Scale, T-Scale' and T-Mul (decisions K2 and K3).
@@ -388,10 +410,14 @@ mod tests {
         analyse(source).diagnostics.iter().map(|d| d.code).collect()
     }
 
-    /// The type of `name` in an accepted program, as text.
+    /// The type of `name` in an accepted program (warnings allowed), as text.
     fn type_of(source: &str, name: &str) -> String {
         let analysis = analyse(source);
-        assert_eq!(analysis.diagnostics, vec![], "should be accepted");
+        assert!(
+            analysis.diagnostics.iter().all(|d| !d.is_error()),
+            "should be accepted: {:?}",
+            analysis.diagnostics
+        );
         let b = analysis
             .bindings
             .iter()
@@ -469,6 +495,77 @@ mod tests {
     fn add_combines_kinds() {
         assert_eq!(type_of(&with("let a = t + 1 mm"), "a"), "Thickness");
         assert_eq!(type_of(&with("let b = t + i"), "b"), "Length");
+    }
+
+    // W0101: unrelated kinds in `+`, `-` and comparisons
+
+    /// Two branches of Length (Wall/Span) and two kinds under a common Stress.
+    const TREE: &str = "kind WallThickness : Thickness\n\
+                        kind BeamSpan : Length\n\
+                        kind Stress : Pressure\n\
+                        kind BendingStress : Stress\n\
+                        kind YieldStress : Stress\n\
+                        param w : WallThickness = 0.2 m\n\
+                        param b : BeamSpan = 6 m\n\
+                        param sb : BendingStress = 90 MPa\n\
+                        param fy : YieldStress = 235 MPa\n";
+
+    fn tree(extra: &str) -> String {
+        format!("{TREE}{extra}")
+    }
+
+    #[test]
+    fn adding_unrelated_kinds_is_w0101() {
+        assert_eq!(codes(&tree("let x = w + b")), vec!["W0101"]);
+        assert_eq!(codes(&tree("let x = w - b")), vec!["W0101"]);
+        // Still accepted, with the join as its type.
+        assert_eq!(type_of(&tree("let x = w + b"), "x"), "Length");
+    }
+
+    #[test]
+    fn comparing_unrelated_kinds_is_w0101() {
+        assert_eq!(
+            codes(&tree("param y : Length = 1 m where w < b")),
+            vec!["W0101"]
+        );
+    }
+
+    #[test]
+    fn kinds_with_a_common_kind_do_not_warn() {
+        assert_eq!(codes(&tree("let x = sb + fy")), Vec::<&str>::new());
+        assert_eq!(type_of(&tree("let x = sb + fy"), "x"), "Stress");
+        assert_eq!(
+            codes(&tree("param y : Length = 1 m where sb < fy")),
+            Vec::<&str>::new()
+        );
+        // A kind and its own ancestor are related too.
+        assert_eq!(codes(&tree("let x = w + w")), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_plain_side_does_not_warn() {
+        assert_eq!(codes(&tree("let x = w + 1 mm")), Vec::<&str>::new());
+        assert_eq!(
+            codes(&tree("param y : Length = 1 m where w > 0 m")),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn deep_subkind_is_accepted_where_its_ancestor_is_expected() {
+        let source = tree(
+            "kind ExteriorWallThickness : WallThickness\n\
+             param e : ExteriorWallThickness = 0.3 m\n\
+             param s : Surface\n\
+             let p = thicken(s, e)",
+        );
+        assert_eq!(codes(&source), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn sibling_subkind_is_e0102() {
+        let source = tree("extern needs_span(BeamSpan) -> Length\nlet x = needs_span(w)");
+        assert_eq!(codes(&source), vec!["E0102"]);
     }
 
     #[test]

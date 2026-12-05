@@ -21,6 +21,18 @@ fn check_accepts_example() {
 }
 
 #[test]
+fn warnings_are_printed_but_accepted() {
+    let out = facadec(&["check", "examples/warn/thickness_plus_span.fcd"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "ok: examples/warn/thickness_plus_span.fcd\n"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("[W0101] Warning"), "stderr was: {stderr}");
+}
+
+#[test]
 fn missing_file_is_an_io_error() {
     let out = facadec(&["check", "does-not-exist.fcd"]);
     assert_eq!(out.status.code(), Some(2));

@@ -28,6 +28,26 @@ fn err_examples_report_their_expected_code() {
     }
 }
 
+#[test]
+fn warn_examples_are_accepted_with_their_expected_warning() {
+    let files = fcd_files("warn");
+    assert!(!files.is_empty(), "no examples in examples/warn");
+    for path in files {
+        let source = fs::read_to_string(&path).expect("readable example");
+        let expected = expected_code(&source).unwrap_or_else(|| {
+            panic!("{}: first line must be `-- expect: <code>`", path.display())
+        });
+        let diagnostics = semantics::check(&source);
+        assert!(
+            diagnostics.iter().all(|d| !d.is_error()),
+            "{} should be accepted: {diagnostics:?}",
+            path.display()
+        );
+        let codes: Vec<&str> = diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec![expected], "{}", path.display());
+    }
+}
+
 fn fcd_files(dir: &str) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(Path::new(EXAMPLES).join(dir))
         .expect("examples folder exists")

@@ -9,6 +9,7 @@
   --accent: #2f5d8a;
   --ok: #1e7a46;
   --bad: #b3261e;
+  --warn: #9a6700;
   --cm-keyword: #7a3e9d;
   --cm-type: #2f5d8a;
   --cm-builtin: #1e7a46;
@@ -89,6 +90,7 @@ select {
 .status { font-size: 0.9rem; color: var(--muted); margin-left: auto; }
 .status.ok { color: var(--ok); font-weight: 600; }
 .status.bad { color: var(--bad); font-weight: 600; }
+.status.warn { color: var(--warn); font-weight: 600; }
 
 /* The two panes */
 
@@ -130,6 +132,11 @@ select {
   text-decoration: wavy underline var(--bad);
   text-decoration-skip-ink: none;
   background: rgba(220, 60, 50, 0.12);
+}
+.cm-warning-mark {
+  text-decoration: wavy underline var(--warn);
+  text-decoration-skip-ink: none;
+  background: rgba(200, 150, 20, 0.12);
 }
 
 /* 3D view */
@@ -205,6 +212,7 @@ select {
 }
 .diagnostics.ok { border-left-color: var(--ok); color: var(--ok); white-space: pre-wrap; }
 .diagnostics.bad { border-left-color: var(--bad); }
+.diagnostics.warn { border-left-color: var(--warn); }
 
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }

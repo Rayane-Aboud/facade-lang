@@ -123,20 +123,33 @@ function showDiagnostics(diagnostics, ms) {
     // An empty span (for example at the end of the file) still gets one character.
     const endCh = d.end_line === d.line ? Math.max(d.end_column, d.column + 1) : d.end_column;
     const to = { line: d.end_line - 1, ch: endCh - 1 };
-    return editor.markText(from, to, { className: "cm-error-mark", title: `${d.code}: ${d.message}` });
+    const className = d.severity === "warning" ? "cm-warning-mark" : "cm-error-mark";
+    return editor.markText(from, to, { className, title: `${d.code}: ${d.message}` });
   });
 
   const out = document.getElementById("diagnostics");
+  const errors = diagnostics.filter(isError).length;
+  const warnings = diagnostics.length - errors;
+  const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
   if (diagnostics.length === 0) {
     out.textContent = "✓ accepted: the program is well-typed.";
     out.className = "tab-panel diagnostics ok";
     setStatus("ok", `✓ accepted · checked in ${ms.toFixed(1)} ms`);
+  } else if (errors === 0) {
+    // Warnings only: accepted, but the meaning of some values was lost.
+    out.textContent = diagnostics.map((d) => d.rendered).join("\n");
+    out.className = "tab-panel diagnostics warn";
+    setStatus("warn", `✓ accepted with ${plural(warnings, "warning")} · checked in ${ms.toFixed(1)} ms`);
   } else {
     out.textContent = diagnostics.map((d) => d.rendered).join("\n");
     out.className = "tab-panel diagnostics bad";
-    const n = diagnostics.length;
-    setStatus("bad", `✗ ${n} error${n > 1 ? "s" : ""} · checked in ${ms.toFixed(1)} ms`);
+    const extra = warnings ? `, ${plural(warnings, "warning")}` : "";
+    setStatus("bad", `✗ ${plural(errors, "error")}${extra} · checked in ${ms.toFixed(1)} ms`);
   }
+}
+
+function isError(d) {
+  return d.severity !== "warning";
 }
 
 function showBindings(bindings) {
@@ -430,7 +443,7 @@ function render(result) {
     setBanner("", "Syntax error: showing the last geometry that could be built.");
     return;
   }
-  const accepted = result.diagnostics.length === 0;
+  const accepted = !result.diagnostics.some(isError);
   const model = evaluate(result);
   view.show(model, accepted, fitNext);
   if (model.shapes.length > 0) fitNext = false;
@@ -441,7 +454,7 @@ function render(result) {
   } else if (accepted) {
     setBanner("ok", `✓ Accepted. The geometry is built from the program.${notes}`);
   } else {
-    const codes = [...new Set(result.diagnostics.map((d) => d.code))].join(", ");
+    const codes = [...new Set(result.diagnostics.filter(isError).map((d) => d.code))].join(", ");
     setBanner("bad", `✗ Rejected by FacadeLang (${codes}). In red: what an untyped tool such as Dynamo would still build.${notes}`);
   }
 }

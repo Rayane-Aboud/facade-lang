@@ -1,12 +1,14 @@
 # FacadeLang error codes
 
-Every diagnostic has a stable code. Tests match on the code, not on the
+Every diagnostic has a stable code. Codes starting with `E` are errors and
+reject the program; codes starting with `W` are warnings, which are printed
+but leave the program accepted. Tests match on the code, not on the
 message text, so messages can improve without breaking tests.
 
 | Range | Pass | Milestone |
 |-------|------|-----------|
 | E00xx | syntax (lexer, parser) | M1 |
-| E01xx | Feature 1: dimensions, units, kinds | M2 |
+| E01xx, W01xx | Feature 1: dimensions, units, kinds | M2 |
 | E02xx | Feature 2: tolerances, refinements | M3 |
 | E03xx | Feature 3: construction plans | M4 |
 

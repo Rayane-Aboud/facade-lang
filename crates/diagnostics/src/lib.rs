@@ -11,12 +11,29 @@ pub struct Diagnostic {
     pub span: Span,
 }
 
+impl Diagnostic {
+    /// Codes starting with `W` are warnings: the program is still accepted.
+    /// Every other code is an error (`docs/errors.md`).
+    pub fn is_error(&self) -> bool {
+        !self.code.starts_with('W')
+    }
+
+    /// `"error"` or `"warning"`, as printed before the code.
+    pub fn severity(&self) -> &'static str {
+        if self.is_error() { "error" } else { "warning" }
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "error[{}]: {} (at bytes {}..{})",
-            self.code, self.message, self.span.start, self.span.end
+            "{}[{}]: {} (at bytes {}..{})",
+            self.severity(),
+            self.code,
+            self.message,
+            self.span.start,
+            self.span.end
         )
     }
 }
@@ -28,7 +45,12 @@ pub fn render(diagnostic: &Diagnostic, file_name: &str, source: &str, color: boo
         .with_color(color)
         .with_index_type(IndexType::Byte);
     let mut out = Vec::new();
-    Report::build(ReportKind::Error, span.clone())
+    let kind = if diagnostic.is_error() {
+        ReportKind::Error
+    } else {
+        ReportKind::Warning
+    };
+    Report::build(kind, span.clone())
         .with_config(config)
         .with_code(diagnostic.code)
         .with_message(&diagnostic.message)
@@ -54,5 +76,17 @@ mod tests {
             d.to_string(),
             "error[E0102]: kind mismatch (at bytes 10..15)"
         );
+    }
+
+    #[test]
+    fn w_codes_are_warnings() {
+        let w = Diagnostic {
+            code: "W0101",
+            message: "kinds lost".to_string(),
+            span: 0..1,
+        };
+        assert!(!w.is_error());
+        assert_eq!(w.to_string(), "warning[W0101]: kinds lost (at bytes 0..1)");
+        assert!(render(&w, "a.fcd", "x", false).contains("Warning"));
     }
 }

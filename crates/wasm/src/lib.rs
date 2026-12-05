@@ -10,10 +10,12 @@ use serde::Serialize;
 use syntax::ast::{DeclKind, Expr, ExprKind};
 use wasm_bindgen::prelude::*;
 
-/// One error, in the form the web page needs.
+/// One error or warning, in the form the web page needs.
 #[derive(Serialize)]
 struct JsDiagnostic {
     code: &'static str,
+    /// `"error"` or `"warning"`.
+    severity: &'static str,
     message: String,
     /// Where to underline in the editor. Lines and columns count from 1;
     /// columns count UTF-16 units, as JavaScript strings do.
@@ -72,6 +74,7 @@ pub fn check(source: &str) -> String {
             let (end_line, end_column) = position(source, d.span.end);
             JsDiagnostic {
                 code: d.code,
+                severity: d.severity(),
                 message: d.message.clone(),
                 line,
                 column,
@@ -232,6 +235,16 @@ mod tests {
         let result = json("param x = 3");
         assert_eq!(result["diagnostics"][0]["code"], "E0002");
         assert_eq!(result["diagnostics"][0]["line"], 1);
+    }
+
+    #[test]
+    fn warnings_have_a_severity() {
+        let source = "kind A : Length\nkind B : Length\n\
+                      param a : A = 1 m\nparam b : B = 1 m\nlet c = a + b";
+        let d = &json(source)["diagnostics"][0];
+        assert_eq!(d["code"], "W0101");
+        assert_eq!(d["severity"], "warning");
+        assert_eq!(json(SWAP)["diagnostics"][0]["severity"], "error");
     }
 
     #[test]

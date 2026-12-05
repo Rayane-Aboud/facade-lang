@@ -84,7 +84,9 @@ exit codes, output). All checking logic is tested in the library crates.
 **Example corpus.** A data-driven test in `semantics` runs `check` on every
 file in `examples/`. Files in `ok/` must give no diagnostics; each file in
 `err/` has exactly one bug and states its expected error code on its first
-line, e.g. `-- expect: E0102`. Adding a test case is adding a file.
+line, e.g. `-- expect: E0102`. Files in `warn/` are accepted with exactly
+one warning, stated the same way (`-- expect: W0101`). Adding a test case is
+adding a file.
 
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy` with

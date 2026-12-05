@@ -24,15 +24,16 @@ fn main() -> ExitCode {
     };
 
     let diagnostics = semantics::check(&source);
-    if diagnostics.is_empty() {
+    // Colours only for a real terminal, not for pipes, files or tests.
+    let color = io::stderr().is_terminal();
+    for d in &diagnostics {
+        eprint!("{}", diagnostics::render(d, path, &source, color));
+    }
+    // Warnings are printed, but only errors reject the program.
+    if diagnostics.iter().any(|d| d.is_error()) {
+        ExitCode::from(1)
+    } else {
         println!("ok: {path}");
         ExitCode::SUCCESS
-    } else {
-        // Colours only for a real terminal, not for pipes, files or tests.
-        let color = io::stderr().is_terminal();
-        for d in &diagnostics {
-            eprint!("{}", diagnostics::render(d, path, &source, color));
-        }
-        ExitCode::from(1)
     }
 }

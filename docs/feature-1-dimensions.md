@@ -309,10 +309,31 @@ k₁   ⊕ k₂   = k₁ ⊔ k₂        two kinds: their join
 ```
 
 So `thickness + 1 mm : Thickness`, `thickness + thickness : Thickness`, and
-`thickness + inset : Q(L)`. When the two kinds are **incomparable** (neither
-is a subtype of the other), the program is still accepted, but with warning
-**W0101**: the result has lost its meaning. This is the first level of the
-paper's "hierarchy of warnings".
+`thickness + inset : Q(L)`.
+
+**Warning W0101.** When the join of two kinds is a plain `Q(d)`, the two
+kinds have no declared kind in common, only their dimension. The program is
+still accepted, but with warning **W0101**: the result has lost its meaning.
+
+```
+ k₁, k₂ kinds     k₁ ⊔ k₂ = Q(d)
+ ─────────────────────────────── (W-Kind)
+    W0101 at k₁ ⊕ k₂ and k₁ ⋈ k₂
+```
+
+Being incomparable is not enough for a warning. Two kinds that meet at a
+declared kind were grouped on purpose:
+
+| Kinds | Join | W0101? |
+|-------|------|--------|
+| `WallThickness`, `BeamSpan` | `Q(L)` | yes: they share only the dimension |
+| `BendingStress`, `YieldStress` (both `<: Stress`) | `Stress` | no: checking a stress against a strength is meaningful |
+| `GlassThickness`, `Thickness` | `Thickness` | no: one is above the other |
+| `Thickness`, `Q(L)` | — | no: a plain side takes the kind (⊕) |
+
+So a user controls the warning through the tree: declaring `kind Stress`
+above both stresses says that comparing them is intended. This is the first
+level of the paper's "hierarchy of warnings".
 
 ## 3. Typing rules
 
@@ -381,7 +402,7 @@ makes programs dimensionally homogeneous):
 ```
 
 The same rule, with the same premises, types `e₁ − e₂`. E0101 if the
-dimensions differ. W0101 if τ₁ and τ₂ are incomparable kinds (2.8).
+dimensions differ. W0101 if τ₁ and τ₂ are kinds whose join is a plain `Q(d)` (2.8).
 
 **Multiplication and division** add and subtract dimensions, and forget
 kinds (decision K2), except when one side is a plain pure number (K3):
@@ -455,8 +476,8 @@ is *true* is Feature 2.
 ```
 
 `⋈` is any of `<  <=  >  >=  ==`. A predicate `c₁ and … and cₙ` is ok if
-every `cᵢ` is ok. E0101 if the dimensions differ; W0101 for incomparable
-kinds, as for addition.
+every `cᵢ` is ok. E0101 if the dimensions differ; W0101 for kinds with no
+common kind, as for addition (2.8).
 
 ### 3.5 Declarations and programs
 
@@ -513,7 +534,7 @@ the ones before it (decision K5, declare before use):
 | E0107 | duplicate declaration | all declarations |
 | E0108 | type mismatch (other) | T-Call, D-Param, D-Let |
 | E0109 | invalid unit declaration | `unit` |
-| W0101 | incomparable kinds combined | T-Add, T-Cmp |
+| W0101 (warning) | kinds with no common kind combined | T-Add, T-Cmp |
 
 ## 4. Soundness
 
@@ -650,7 +671,7 @@ rule applies: E0102.
 | `2 m + 3 s` | — | T-Add | E0101: L vs T |
 | `1000 mm + 1 m` | `Q(L)` | T-Add | SI values: 1 + 1 = 2 |
 | `thickness + 1 mm` | `Thickness` | T-Add, ⊕ | the plain side takes the kind |
-| `thickness + inset` | `Q(L)` | T-Add, ⊕ | W0101: incomparable kinds |
+| `thickness + inset` | `Q(L)` | T-Add, ⊕ | W0101: no common kind |
 | `2 * thickness` | `Thickness` | T-Scale' | scaling keeps the kind (K3) |
 | `thickness * thickness` | `Q(L²)` | T-Mul | kinds forgotten (K2) |
 | `1 / thickness` | `Q(L⁻¹)` | T-Div | not scaling |
@@ -699,7 +720,6 @@ E0102.
 - **Floating point.** Normalising to SI multiplies by scales such as 0.001,
   so values are subject to `f64` rounding. Exact comparisons are a Feature 2
   question.
-- **Warnings are not implemented yet.** Diagnostics have no warning level,
-  so W0101 is not reported: incomparable kinds are combined silently (the
-  result type is still their join). The paper's full "hierarchy of
-  warnings" is future work.
+- **One warning only.** W0101 is the only warning so far. Codes starting
+  with `W` are warnings: they are printed, but the program is accepted
+  (exit code 0). The paper's full "hierarchy of warnings" is future work.
