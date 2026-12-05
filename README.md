@@ -69,6 +69,23 @@ Design decisions and the alternatives not taken are written down in [docs/archit
 
 ## Run it
 
+You need two things installed:
+
+- **Rust**, through [rustup](https://rustup.rs). The pinned version in `rust-toolchain.toml` is installed
+  automatically on the first `cargo` command.
+- **A C linker** (`cc`). Rust uses it to link programs, including the build scripts of dependencies. On
+  Ubuntu/Debian: `sudo apt install build-essential`. On macOS: `xcode-select --install`.
+
+Without the C linker, every build stops before reaching FacadeLang:
+
+```
+error: linker `cc` not found
+  = note: No such file or directory (os error 2)
+error: could not compile `serde` (build script) due to 1 previous error
+```
+
+Install it, check with `cc --version`, and build again. Then:
+
 ```bash
 cargo run --bin facadec -- check examples/ok/facade.fcd     # accepted
 cargo run --bin facadec -- check examples/err/fig5_swap.fcd # rejected with E0102
