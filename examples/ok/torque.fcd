@@ -1,0 +1,15 @@
+-- Torque and work are both a force times a length (an energy), but they
+-- are different quantities. Named products (decision K5) give each its name.
+
+kind LeverArm     : Length
+kind Displacement : Length
+kind Torque       = Force * LeverArm
+kind Work         = Force * Displacement
+
+extern bolt_preload(Torque) -> Force
+
+param pull : Force    = 200 N
+param arm  : LeverArm = 300 mm
+
+let tightening = pull * arm                 -- inferred: Torque
+let preload    = bolt_preload(tightening)

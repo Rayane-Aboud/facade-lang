@@ -2,6 +2,7 @@ use diagnostics::Diagnostic;
 
 pub mod checker;
 pub mod dimension;
+pub mod kind_expr;
 pub mod signature;
 pub mod types;
 
@@ -19,6 +20,19 @@ pub fn prelude_signature() -> Signature {
     let mut diags = Vec::new();
     for decl in &program.decls {
         sig.declare(decl, &mut diags);
+    }
+    sig
+}
+
+/// Σ with the prelude and the program's own declarations (its dimensions,
+/// units, kinds and externs), ignoring errors. For adapters that need to
+/// read types and literals after checking, such as the playground.
+pub fn prelude_signature_for(source: &str) -> Signature {
+    let mut sig = prelude_signature();
+    let (program, _) = syntax::parser::parse(source);
+    let mut ignored = Vec::new();
+    for decl in &program.decls {
+        sig.declare(decl, &mut ignored);
     }
     sig
 }

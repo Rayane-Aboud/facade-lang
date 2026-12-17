@@ -36,8 +36,8 @@ pub enum DeclKind {
     },
     /// `unit m : Length` or `unit mm = 0.001 m`.
     Unit { name: Name, definition: UnitDef },
-    /// `kind Thickness : Length`.
-    Kind { name: Name, parent: Product },
+    /// `kind Thickness : Length` or `kind Torque = Force * LeverArm`.
+    Kind { name: Name, definition: KindDef },
     /// `extern thicken(Surface, Thickness) -> Solid`.
     Extern {
         name: Name,
@@ -70,6 +70,15 @@ pub enum UnitDef {
     Base(Name),
     /// `unit mm = 0.001 m`: a multiple of another unit.
     Scaled(Quantity),
+}
+
+/// The right-hand side of a `kind` declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KindDef {
+    /// `kind Thickness : Length`: a new kind below its parent.
+    Parent(Product),
+    /// `kind Torque = Force * LeverArm`: a name for a product of kinds.
+    Product(Product),
 }
 
 /// One step of a plan: `install g1 on f1;`.

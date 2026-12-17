@@ -7,7 +7,7 @@
 use diagnostics::{Diagnostic, Span};
 
 use crate::ast::{
-    BinOp, CmpOp, Comparison, Decl, DeclKind, Expr, ExprKind, Name, Predicate, Product,
+    BinOp, CmpOp, Comparison, Decl, DeclKind, Expr, ExprKind, KindDef, Name, Predicate, Product,
     ProductKind, Program, Quantity, Step, Type, TypeKind, UnitDef,
 };
 use crate::lexer::lex;
@@ -139,13 +139,25 @@ impl<'a> Parser<'a> {
         Some(DeclKind::Unit { name, definition })
     }
 
-    /// `kind_decl = "kind" , IDENT , ":" , dim_type ;`
+    /// `kind_decl = "kind" , IDENT , ( ":" , dim_type | "=" , dim_type ) ;`
     fn kind_decl(&mut self) -> Option<DeclKind> {
         self.advance();
         let name = self.name()?;
-        self.expect(TokenKind::Colon)?;
-        let parent = self.product()?;
-        Some(DeclKind::Kind { name, parent })
+        let definition = match self.peek() {
+            TokenKind::Colon => {
+                self.advance();
+                KindDef::Parent(self.product()?)
+            }
+            TokenKind::Eq => {
+                self.advance();
+                KindDef::Product(self.product()?)
+            }
+            _ => {
+                self.error_expected("`:` or `=`");
+                return None;
+            }
+        };
+        Some(DeclKind::Kind { name, definition })
     }
 
     /// `extern_decl = "extern" , IDENT , "(" , [ type , { "," , type } ] , ")" ,
@@ -784,7 +796,14 @@ mod tests {
                 UnitDef::Base(dim) => format!("(unit {} : {})", name.text, dim.text),
                 UnitDef::Scaled(q) => format!("(unit {} = {})", name.text, show_quantity(q)),
             },
-            DeclKind::Kind { name, parent } => format!("(kind {} {})", name.text, show(parent)),
+            DeclKind::Kind {
+                name,
+                definition: KindDef::Parent(parent),
+            } => format!("(kind {} {})", name.text, show(parent)),
+            DeclKind::Kind {
+                name,
+                definition: KindDef::Product(p),
+            } => format!("(kind {} = {})", name.text, show(p)),
             DeclKind::Extern {
                 name,
                 params,
@@ -1155,6 +1174,20 @@ mod tests {
             decl_ok("kind Thickness : Length"),
             "(kind Thickness Length)"
         );
+    }
+
+    #[test]
+    fn decl_named_product() {
+        assert_eq!(
+            decl_ok("kind Torque = Force * LeverArm"),
+            "(kind Torque = (* Force LeverArm))"
+        );
+    }
+
+    #[test]
+    fn decl_kind_needs_colon_or_equals() {
+        let errors = parse_errors("kind Torque Force", |p| p.decl());
+        assert_eq!(errors[0].message, "expected `:` or `=`, found a name");
     }
 
     #[test]

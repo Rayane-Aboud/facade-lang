@@ -218,7 +218,8 @@ The types of Feature 1 are:
 
 ```
 τ ::= Q(d)       a plain quantity of dimension d (d ∈ D), with no kind
-    | k          a quantity of kind k
+    | k          a quantity whose kind expression is k (section 2.9),
+                 such as Thickness or Force · LeverArm
     | Curve | Surface | Solid      opaque geometry
 ```
 
@@ -228,7 +229,8 @@ EBNF of `grammar.md`, but for types.
 - A **dimension name** used as a type means its plain quantity type: the
   type `Length` is `Q(L)`, and `Area` is `Q(L²)`.
 - `Q(d)` and kinds are **quantity types**. For them, `dim(τ)` is defined:
-  `dim(Q(d)) = d`, and `dim(k)` is as in 2.4.
+  `dim(Q(d)) = d`, and `dim(k)` is as in 2.4 for a single kind and as in
+  2.9 for a kind expression.
 - Geometry types are **opaque**: the checker knows nothing about them
   except their name, and they have no dimension.
 
@@ -335,6 +337,92 @@ So a user controls the warning through the tree: declaring `kind Stress`
 above both stresses says that comparing them is intended. This is the first
 level of the paper's "hierarchy of warnings".
 
+### 2.9 Kind expressions
+
+Multiplying two kinded values gives a product of kinds: `inset * thickness`
+is an `Inset · Thickness`. A **kind expression** is a product of declared
+kinds with integer exponents, times a plain dimension:
+
+```
+k ::= K₁^e₁ · K₂^e₂ · … · Kₙ^eₙ · d        (eᵢ ∈ ℤ, eᵢ ≠ 0, d ∈ D)
+```
+
+It is built exactly like a dimension (2.2): a map from kind names to
+non-zero exponents, plus a residual dimension `d`. So kind expressions form
+a free abelian group too, with `·`, inverse and powers defined
+exponent-wise. Equal kind expressions are always stored the same way.
+
+- A plain quantity `Q(d)` is the kind expression with no kind factors and
+  residual `d`.
+- A declared kind `Thickness` is `Thickness¹` with residual `1`.
+- `k(τ)` reads a quantity type as a kind expression, and `norm(k)` turns a
+  kind expression with no kind factors back into `Q(d)`. A type is always
+  stored normalised: `Thickness / Thickness` is `Q(1)`, not an empty kind.
+
+The **dimension** of a kind expression is
+
+```
+dim(K₁^e₁ · … · Kₙ^eₙ · d) = d · dim(K₁)^e₁ · … · dim(Kₙ)^eₙ
+```
+
+This map is a group homomorphism, `dim(k₁ · k₂) = dim(k₁) · dim(k₂)`, and
+it is many-to-one: `Force · LeverArm` and `Force · Displacement` both have
+the dimension of an energy. That is exactly the information that dimensions
+alone lose.
+
+**Named products** (decision K6). Engineers name some products:
+
+```
+kind LeverArm     : Length
+kind Displacement : Length
+kind Torque       = Force * LeverArm        -- residual Force, kind LeverArm
+kind Work         = Force * Displacement
+```
+
+A named product is an **alias** for its kind expression: `Torque` and
+`Force · LeverArm` are the same type, and the checker prints the name
+whenever a type equals a named product. An alias, not a new base kind,
+because it keeps the group laws: `(a · b) · c` and `a · (b · c)` always give
+the same type, so the table of names can never contradict the algebra.
+E0110 if the product has no kind in it (that is a `dimension`), is a single
+kind (only a second name for it), or already has a name. A kind cannot be
+declared below a named product yet (E0110). An unknown factor is E0103.
+
+**Subtyping** (decision K7). For single kinds, the rules of 2.6 stay. For
+kind expressions:
+
+1. Equal kind expressions are subtypes of each other.
+2. Every kind expression is a subtype of its root `Q(dim(k))`. So
+   `let m : Mass = glass_area * pane * 2500 [kg/m^3]` keeps working.
+3. **Monotone in positive factors.** If `K <: K'` and `K` appears with a
+   positive exponent, replacing one occurrence of it by `K'`, or by its
+   root dimension, gives a supertype. So
+   `Force · GlassThickness <: Force · Thickness <: Force · Length`.
+4. **No rule for negative exponents yet.** `Thickness⁻¹` and
+   `GlassThickness⁻¹` are unrelated: negative factors must be equal.
+   Whether they should be contravariant is an open question.
+
+The checker decides rule 3 by matching each positive factor of the larger
+type with a factor of the smaller type below it in the tree, deepest first.
+Because kinds form a forest, this greedy matching is complete: a factor
+that fits a deep target also fits every target above it on the same branch.
+
+**Join.** `⊕` (2.8) is unchanged for plain values and single kinds. For two
+kind expressions: if one is a subtype of the other, the larger one;
+otherwise their root `Q(d)`, with W0101 as for siblings.
+
+### 2.10 Decisions
+
+| Decision | Rule | Why |
+|----------|------|-----|
+| K1 | Kinds are given where a name is declared, never to a bare literal in a call | the meaning is written once, which is what the sliders of Fig. 5 were missing |
+| K2 | *(replaced by K4)* `*`, `/` and `^` forgot kinds | simple, but allowed laundering (5.7) |
+| K3 | Scaling by a pure number `Q(1)` keeps the kind | `2 * thickness` is still a thickness |
+| K4 | `*`, `/` and `^` keep kinds as factors of a kind expression | closes laundering; the algebra stays a free abelian group |
+| K5 | Declare before use (3.5) | one pass, no cycles |
+| K6 | A named product is an alias for its kind expression | names can never contradict the group laws |
+| K7 | Subtyping of kind expressions is monotone in positive factors only | covariance is clear; contravariance is open |
+
 ## 3. Typing rules
 
 ### 3.1 Notation
@@ -367,7 +455,8 @@ A type annotation `T` in the source has a meaning `⟦T⟧`:
 | a dimension name (`Length`) | `Q(d)` for the dimension it names |
 | a kind name (`Thickness`) | that kind |
 | `Curve`, `Surface`, `Solid` | the geometry type |
-| any other product (`Length^3`, `Force / Area`) | `Q(⟦p⟧)`; a kind inside a product contributes only its dimension |
+| a named product (`Torque`) | its kind expression (2.9) |
+| any other product (`Length^3`, `Force * LeverArm`) | `norm` of its kind expression: kinds are kept as factors (K4), so a product of dimensions only is `Q(d)` |
 | `Tol<T, q>` | `⟦T⟧`, if `dim(q) = dim(⟦T⟧)` (E0101 otherwise); tolerances are Feature 2 |
 
 An unknown name is E0103.
@@ -404,8 +493,8 @@ makes programs dimensionally homogeneous):
 The same rule, with the same premises, types `e₁ − e₂`. E0101 if the
 dimensions differ. W0101 if τ₁ and τ₂ are kinds whose join is a plain `Q(d)` (2.8).
 
-**Multiplication and division** add and subtract dimensions, and forget
-kinds (decision K2), except when one side is a plain pure number (K3):
+**Multiplication and division** multiply kind expressions (decision K4),
+except when one side is a plain pure number, which keeps the kind (K3):
 
 ```
  Γ ⊢ e₁ : τ    Γ ⊢ e₂ : Q(1)                 Γ ⊢ e₁ : Q(1)    Γ ⊢ e₂ : τ
@@ -415,20 +504,21 @@ kinds (decision K2), except when one side is a plain pure number (K3):
 
  Γ ⊢ e₁ : τ₁    Γ ⊢ e₂ : τ₂                  Γ ⊢ e₁ : τ₁    Γ ⊢ e₂ : τ₂
  ──────────────────────────────── (T-Mul)     ───────────────────────────────── (T-Div)
- Γ ⊢ e₁ * e₂ : Q(dim τ₁ · dim τ₂)             Γ ⊢ e₁ / e₂ : Q(dim τ₁ · dim τ₂⁻¹)
+ Γ ⊢ e₁ * e₂ : norm(k(τ₁) · k(τ₂))           Γ ⊢ e₁ / e₂ : norm(k(τ₁) · k(τ₂)⁻¹)
 ```
 
 T-Scale and T-Scale' apply when one side has exactly the type `Q(1)`;
 otherwise T-Mul and T-Div apply. (If both sides are `Q(1)`, all rules give
 `Q(1)`, so the choice does not matter.) `1 / thickness` is T-Div, not
-scaling: its type is `Q(L⁻¹)`.
+scaling: its type is `Thickness⁻¹`. A dimensionless *kind* such as `Ratio`
+is not `Q(1)`, so `taper * radius` is `Ratio · Radius`, not a `Radius`.
 
-**Powers** multiply the dimension, and forget the kind:
+**Powers** raise the kind expression (K4):
 
 ```
  Γ ⊢ e : τ     τ is a quantity type     n ∈ ℤ
  ─────────────────────────────────────────── (T-Pow)
-          Γ ⊢ e^n : Q((dim τ)ⁿ)
+          Γ ⊢ e^n : norm(k(τ)ⁿ)
 ```
 
 **Tolerances.** Feature 1 only checks that a tolerance has the dimension of
@@ -534,6 +624,7 @@ the ones before it (decision K5, declare before use):
 | E0107 | duplicate declaration | all declarations |
 | E0108 | type mismatch (other) | T-Call, D-Param, D-Let |
 | E0109 | invalid unit declaration | `unit` |
+| E0110 | invalid named product | `kind … = …` (2.9) |
 | W0101 (warning) | kinds with no common kind combined | T-Add, T-Cmp |
 
 ## 4. Soundness
@@ -556,6 +647,16 @@ or has a type that is a subtype of `k`.
 Theorem 1 is the property of Kennedy's dimension types, the classical notion
 of soundness for units of measure. Theorems 2 and 3 are the new part: they
 say kinds are respected, which is what catches the Fig. 5 swap.
+
+**Remark (K4).** The three theorems and their proofs are unchanged by kind
+expressions: they only use the premises of the rules, and K7 only changes
+what `<:` contains. But Theorem 3 says more with K4 than with K2. With K2,
+`(inset * thickness) / thickness` was a plain `Q(L)`, so A-Kind let it
+become a `Thickness` (laundering, 5.7). With K4 its type is `Inset`, and
+the declaration is rejected. The next property to state and prove is
+**kind preservation through arithmetic**: the kind expression computed by
+the rules is the one the values actually carry at run time. It needs an
+operational semantics, which Feature 1 does not have yet.
 
 ### 4.2 Proof sketch
 
@@ -584,9 +685,11 @@ subtype).
 
 ### 4.3 Decidability
 
-The checker visits each AST node once. Checking `τ₁ <: τ₂` walks up the
-kind tree from τ₁, at most as many steps as the tree is deep; computing a
-join walks up both. Dimension operations are integer additions, one per base
+The checker visits each AST node once. Checking `τ₁ <: τ₂` for single kinds
+walks up the kind tree from τ₁, at most as many steps as the tree is deep;
+computing a join walks up both. For kind expressions (K7), each positive
+factor of τ₂ is matched against the factors of τ₁, so the cost is at most
+the product of their sizes times the depth of the tree. Dimension operations are integer additions, one per base
 dimension. So checking always terminates, in time linear in the size of the
 program (times the depth of the kind tree).
 
@@ -628,12 +731,14 @@ let vol = area(mid) * thickness
  ─────────────────────────────────────────────────────────────────── (T-Call)
               Γ ⊢ area(mid) : Q(L²)                                   Γ ⊢ thickness : Thickness
  ────────────────────────────────────────────────────────────────────────────────────────────── (T-Mul)
-                         Γ ⊢ area(mid) * thickness : Q(L² · L) = Q(L³)
+                         Γ ⊢ area(mid) * thickness : norm(L² · Thickness) = Thickness · L²
 ```
 
-Neither side is `Q(1)`, so T-Mul applies, and the kind is forgotten. By
-D-Infer, `vol : Q(L³)`, which is the prelude's `Volume`, with no annotation
-written (paper Fig. 20, line 15).
+Neither side is `Q(1)`, so T-Mul applies, and the kind is kept as a factor
+(K4): `k(Q(L²)) · k(Thickness) = Thickness · L²`. By D-Infer,
+`vol : Thickness · L²`, with no annotation written (paper Fig. 20, line 15).
+Its dimension is `L³`, the prelude's `Volume`, and by K7 rule 2 it can be
+used wherever a plain `Volume` is expected.
 
 ### 5.3 The Fig. 5 swap
 
@@ -673,9 +778,12 @@ rule applies: E0102.
 | `thickness + 1 mm` | `Thickness` | T-Add, ⊕ | the plain side takes the kind |
 | `thickness + inset` | `Q(L)` | T-Add, ⊕ | W0101: no common kind |
 | `2 * thickness` | `Thickness` | T-Scale' | scaling keeps the kind (K3) |
-| `thickness * thickness` | `Q(L²)` | T-Mul | kinds forgotten (K2) |
-| `1 / thickness` | `Q(L⁻¹)` | T-Div | not scaling |
-| `thickness^2` | `Q(L²)` | T-Pow | |
+| `thickness * thickness` | `Thickness²` | T-Mul | kinds kept (K4) |
+| `thickness / thickness` | `Q(1)` | T-Div | the kinds cancel; `norm` gives a plain number |
+| `1 / thickness` | `Thickness⁻¹` | T-Div | not scaling |
+| `thickness^2` | `Thickness²` | T-Pow | |
+| `(inset * thickness) / thickness` | `Inset` | T-Mul, T-Div | still an inset (5.7) |
+| `force * arm` | `Torque` | T-Mul | equals the named product `Force · LeverArm` (K6) |
 | `mid + 1 m` | — | T-Add | E0105: `mid` is a Surface |
 | `thicken(mid)` | — | T-Call | E0106: 1 argument, 2 expected |
 | `thicken(mid, 0.9 m)` | — | T-Call | E0102: `Q(L)` is not a `Thickness` (see 6) |
@@ -692,10 +800,27 @@ rule applies: E0102.
 | `surf` | `Surface` | D-Infer, T-Call |
 | `mid` | `Surface` | D-Infer, T-Call with `Q(L) <: Q(L)` |
 | `panel` | `Solid` | D-Infer, T-Call with `Thickness <: Thickness` |
-| `vol` | `Q(L³)` | D-Infer, 5.2 |
+| `vol` | `Thickness · L²` | D-Infer, 5.2; dimension `L³` |
 
 The program is accepted. Swapping `inset` and `thickness` in either call is
 E0102.
+
+### 5.7 Laundering is rejected
+
+```
+let t : Thickness = (inset * thickness) / thickness
+```
+
+With K2, T-Mul and T-Div forgot the kinds: the value was a plain `Q(L)`,
+A-Kind applied, and the inset silently became a thickness. With K4:
+
+```
+k(Inset) · k(Thickness) · k(Thickness)⁻¹ = Inset
+```
+
+The type is `Inset`. A-Kind needs a *plain* `Q(L)`, and A-Sub needs
+`Inset <: Thickness`, which fails (5.3): E0102. This is
+`examples/err/laundering.fcd`.
 
 ## 6. Limitations
 
@@ -709,14 +834,22 @@ E0102.
   function like `square(x) = x * x`, of type "for every d, Q(d) → Q(d²)",
   cannot be written. This is the natural next step (Kennedy 1994), noted as
   a possible extension after M2.
-- **Kinds are forgotten by `*`, `/` and `^`**, except for scaling by a pure
-  number. `thickness * thickness` is a plain area, never "Thickness²".
+- **No rule for negative exponents in subtyping.** `Thickness⁻¹` and
+  `GlassThickness⁻¹` are unrelated (K7, rule 4). Whether subtyping should
+  be contravariant there is an open question.
+- **Dimensionless kinds are factors, not scalars.** `taper * radius`, with
+  `taper : Ratio`, is `Ratio · Radius`, not a `Radius`: only a plain `Q(1)`
+  scales (K3). Whether some dimensionless kinds should scale is open.
+- **Named products cannot be parents.** `kind ClampTorque : Torque` is
+  E0110 for now.
 - **Only scale units.** Units with an offset (°C, °F) cannot be declared,
   and absolute temperatures are not distinguished from temperature
   differences.
-- **No dimensionless kinds yet.** Angles (radians) and ratios are both
-  dimensionless in SI and should be different kinds, but the grammar has no
-  way to write the dimension `1` as a kind's parent.
+- **Dimensionless kinds need a workaround.** Angles and ratios are both
+  dimensionless in SI and should be different kinds. The grammar has no way
+  to write the dimension `1` directly, so a program declares it first:
+  `dimension Number = Length / Length`, then `kind Angle : Number`
+  (`examples/ok/tower.fcd`).
 - **Floating point.** Normalising to SI multiplies by scales such as 0.001,
   so values are subject to `f64` rounding. Exact comparisons are a Feature 2
   question.

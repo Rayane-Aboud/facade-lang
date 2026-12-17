@@ -1,0 +1,14 @@
+-- expect: W0101
+-- Accepted, with a warning: a torque and a work have no kind in common,
+-- only the dimension of an energy, so their sum has lost its meaning.
+
+kind LeverArm     : Length
+kind Displacement : Length
+kind Torque       = Force * LeverArm
+kind Work         = Force * Displacement
+
+param pull : Force        = 200 N
+param arm  : LeverArm     = 300 mm
+param move : Displacement = 2 m
+
+let total = pull * arm + pull * move

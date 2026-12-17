@@ -1,0 +1,16 @@
+-- expect: E0102
+-- A torque passed where work is expected. Both are energies (N·m = J),
+-- so a unit checker alone would accept it.
+
+kind LeverArm     : Length
+kind Displacement : Length
+kind Torque       = Force * LeverArm
+kind Work         = Force * Displacement
+
+extern lift_energy(Work) -> Energy
+
+param pull : Force    = 200 N
+param arm  : LeverArm = 300 mm
+
+let tightening = pull * arm                 -- a Torque
+let energy     = lift_energy(tightening)

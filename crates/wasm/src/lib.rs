@@ -33,6 +33,9 @@ struct JsBinding {
     name: String,
     #[serde(rename = "type")]
     ty: String,
+    /// The dimension of the type, or `null` for geometry. With kept kinds
+    /// (decision K4) the type alone, `Thickness * Length^2`, hides it.
+    dimension: Option<String>,
     /// The SI value, or `null` when it is not known (geometry, calls).
     value: Option<f64>,
 }
@@ -84,12 +87,14 @@ pub fn check(source: &str) -> String {
             }
         })
         .collect();
+    let sig = semantics::prelude_signature_for(source);
     let bindings = analysis
         .bindings
         .iter()
         .map(|b| JsBinding {
             name: b.name.clone(),
             ty: b.ty.to_string(),
+            dimension: sig.dim(&b.ty).map(|d| d.to_string()),
             value: b.value,
         })
         .collect();
@@ -116,11 +121,7 @@ fn steps(source: &str) -> Vec<JsStep> {
         return Vec::new();
     }
     // Σ with the program's own units too, to read literals such as `1 inch`.
-    let mut sig = semantics::prelude_signature();
-    let mut ignored = Vec::new();
-    for decl in &program.decls {
-        sig.declare(decl, &mut ignored);
-    }
+    let sig = semantics::prelude_signature_for(source);
     program
         .decls
         .iter()
@@ -200,7 +201,13 @@ mod tests {
     fn fig5_has_no_errors_and_inferred_types() {
         let result = json(FIG5);
         assert_eq!(result["diagnostics"], json!([]));
-        assert_eq!(find(&result, "bindings", "vol")["type"], "Length^3");
+        // Decision K4: the kind of `thickness` is kept as a factor.
+        assert_eq!(
+            find(&result, "bindings", "vol")["type"],
+            "Thickness * Length^2"
+        );
+        assert_eq!(find(&result, "bindings", "vol")["dimension"], "Length^3");
+        assert_eq!(find(&result, "bindings", "mid")["dimension"], Value::Null);
         assert_eq!(find(&result, "bindings", "vol")["value"], Value::Null);
         assert_eq!(find(&result, "bindings", "thickness")["value"], 0.9);
     }

@@ -1,0 +1,12 @@
+-- expect: E0102
+-- Laundering: before decision K4, `*` and `/` forgot kinds, so an inset
+-- could become a thickness through arithmetic, without any warning.
+-- Now (inset * thickness) / thickness is still an Inset, and an Inset
+-- cannot be relabelled as a Thickness.
+
+param mid       : Surface
+param inset     : Inset     = -1.0 m
+param thickness : Thickness =  0.9 m
+
+let t : Thickness = (inset * thickness) / thickness
+let panel = thicken(mid, t)

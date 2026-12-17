@@ -17,6 +17,14 @@ const EXAMPLES = [
   { file: "ok/fig5_panel.fcd", title: "Fig. 5 panel, typed ✓" },
   { file: "ok/glazing.fcd", title: "User-defined unit and kind; Mass inferred ✓" },
   { file: "err/relabel.fcd", title: "Relabelling an Inset as a Thickness → E0102" },
+  { file: "err/laundering.fcd", title: "Laundering an Inset through arithmetic → E0102" },
+  { file: "ok/torque.fcd", title: "Named product: Force × LeverArm is a Torque ✓" },
+  { file: "err/torque_for_work.fcd", title: "Torque passed as Work → E0102" },
+  { file: "warn/compound_siblings.fcd", title: "Torque + Work → W0101 warning" },
+  { file: "ok/cross_section.fcd", title: "Cross-section area kept through a mass calculation ✓" },
+  { file: "ok/beam.fcd", title: "Kind tree: wall thickness and beam span ✓" },
+  { file: "err/wall_for_span.fcd", title: "Wall thickness passed as a beam span → E0102" },
+  { file: "warn/thickness_plus_span.fcd", title: "Wall thickness + beam span → W0101 warning" },
   { file: "err/dimension_mismatch.fcd", title: "Length + Time → E0101" },
   { file: "err/unknown_unit.fcd", title: "Unknown unit → E0104" },
   { file: "err/param_missing_type.fcd", title: "Syntax: missing type → E0002" },
@@ -155,7 +163,9 @@ function isError(d) {
 function showBindings(bindings) {
   const rows = bindings.map((b) => {
     const row = document.createElement("tr");
-    for (const text of [b.name, b.type, b.value === null ? "—" : fmt(b.value)]) {
+    // A kept kind such as `Thickness * Length^2` also shows its dimension.
+    const type = b.dimension && b.dimension !== b.type ? `${b.type}  (${b.dimension})` : b.type;
+    for (const text of [b.name, type, b.value === null ? "—" : fmt(b.value)]) {
       const cell = document.createElement("td");
       cell.textContent = text;
       row.append(cell);

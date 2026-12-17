@@ -9,6 +9,7 @@ use diagnostics::{Diagnostic, Span};
 use syntax::ast::{BinOp, Decl, DeclKind, Expr, ExprKind, Name, Predicate, Program};
 
 use crate::dimension::Dimension;
+use crate::kind_expr::KindExpr;
 use crate::signature::{Signature, error};
 use crate::types::Ty;
 
@@ -205,11 +206,11 @@ impl Checker {
                     BinOp::Div => Some((self.div(&lt, &rt), both(lv, rv, |a, b| a / b))),
                 }
             }
-            // T-Pow: multiply the dimension, forget the kind.
+            // T-Pow: raise the kind expression (decision K4).
             ExprKind::Power { base, power } => {
                 let (ty, v) = self.quantity_expr(base)?;
-                let d = self.dim(&ty).pow(*power);
-                Some((Ty::Quantity(d), v.map(|v| v.powi(*power))))
+                let k = kind_expr(&ty).pow(*power);
+                Some((self.sig.with_name(Ty::norm(k)), v.map(|v| v.powi(*power))))
             }
             // T-Tol: the tolerance has the dimension of the value.
             ExprKind::Tolerance { value, tolerance } => {
@@ -266,23 +267,27 @@ impl Checker {
         }
     }
 
-    /// T-Scale, T-Scale' and T-Mul (decisions K2 and K3).
+    /// T-Scale, T-Scale' and T-Mul (decisions K3 and K4): kinds are kept
+    /// as factors, `norm(k(τ₁) · k(τ₂))`.
     fn mul(&self, a: &Ty, b: &Ty) -> Ty {
         if is_number(b) {
             a.clone()
         } else if is_number(a) {
             b.clone()
         } else {
-            Ty::Quantity(&self.dim(a) * &self.dim(b))
+            self.sig
+                .with_name(Ty::norm(kind_expr(a).mul(&kind_expr(b))))
         }
     }
 
-    /// T-Scale and T-Div. Dividing *by* a number keeps the kind; `1 / x` does not.
+    /// T-Scale and T-Div. Dividing *by* a number keeps the kind; otherwise
+    /// `norm(k(τ₁) · k(τ₂)⁻¹)`, so `1 / thickness` is `Thickness^-1`.
     fn div(&self, a: &Ty, b: &Ty) -> Ty {
         if is_number(b) {
             a.clone()
         } else {
-            Ty::Quantity(&self.dim(a) / &self.dim(b))
+            self.sig
+                .with_name(Ty::norm(kind_expr(a).div(&kind_expr(b))))
         }
     }
 
@@ -388,6 +393,13 @@ fn both(a: Option<f64>, b: Option<f64>, op: impl Fn(f64, f64) -> f64) -> Option<
     v.is_finite().then_some(v)
 }
 
+/// `k(τ)` for a quantity type (section 2.9). Callers have checked that τ
+/// is a quantity (E0105 otherwise).
+fn kind_expr(ty: &Ty) -> KindExpr {
+    ty.kind_expr()
+        .expect("arithmetic operands are quantity types")
+}
+
 /// A pure number: exactly `Q(1)`.
 fn is_number(ty: &Ty) -> bool {
     *ty == Ty::Quantity(Dimension::one())
@@ -443,7 +455,8 @@ mod tests {
         assert_eq!(type_of(FIG5, "inset"), "Inset");
         assert_eq!(type_of(FIG5, "offset"), "Length");
         assert_eq!(type_of(FIG5, "panel"), "Solid");
-        assert_eq!(type_of(FIG5, "vol"), "Length^3"); // inferred (section 5.2)
+        // Inferred (section 5.2); the kind is kept as a factor (K4).
+        assert_eq!(type_of(FIG5, "vol"), "Thickness * Length^2");
         assert_eq!(value_of(FIG5, "thickness"), 0.9);
     }
 
@@ -576,10 +589,126 @@ mod tests {
     }
 
     #[test]
-    fn mul_div_pow_forget_the_kind() {
-        assert_eq!(type_of(&with("let a = t * t"), "a"), "Length^2");
-        assert_eq!(type_of(&with("let b = 1 / t"), "b"), "Length^-1");
-        assert_eq!(type_of(&with("let c = t^2"), "c"), "Length^2");
+    fn mul_div_pow_keep_the_kind() {
+        // Decision K4 (replaces K2, which forgot the kind).
+        assert_eq!(type_of(&with("let a = t * t"), "a"), "Thickness^2");
+        assert_eq!(type_of(&with("let b = 1 / t"), "b"), "Thickness^-1");
+        assert_eq!(type_of(&with("let c = t^2"), "c"), "Thickness^2");
+        assert_eq!(type_of(&with("let d = t * i"), "d"), "Inset * Thickness");
+        assert_eq!(type_of(&with("let e = t / t"), "e"), "1");
+        assert_eq!(type_of(&with("let f = t^0"), "f"), "1");
+    }
+
+    #[test]
+    fn laundering_through_arithmetic_is_e0102() {
+        // (inset * thickness) / thickness is an Inset, not a plain length,
+        // so A-Kind does not apply and it cannot become a Thickness.
+        let source = with("let x : Thickness = (i * t) / t");
+        assert_eq!(codes(&source), vec!["E0102"]);
+        assert_eq!(type_of(&with("let x = (i * t) / t"), "x"), "Inset");
+        assert_eq!(
+            codes(&with("let p = thicken(s, (i * t) / t)")),
+            vec!["E0102"]
+        );
+    }
+
+    #[test]
+    fn kind_expression_is_a_subtype_of_its_root() {
+        // K7 rule 2: an annotation with a plain dimension still works.
+        assert_eq!(
+            codes(&with("let v : Length^3 = area(s) * t")),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            codes(&with("let m : Mass = area(s) * t * 2500 [kg/m^3]")),
+            Vec::<&str>::new()
+        );
+    }
+
+    // Named products (decision K6)
+
+    const TORQUE: &str = "kind LeverArm : Length\n\
+                          kind Displacement : Length\n\
+                          kind Torque = Force * LeverArm\n\
+                          kind Work = Force * Displacement\n\
+                          param f : Force = 100 N\n\
+                          param r : LeverArm = 0.5 m\n\
+                          param d : Displacement = 2 m\n";
+
+    fn torque(extra: &str) -> String {
+        format!("{TORQUE}{extra}")
+    }
+
+    #[test]
+    fn a_product_gets_its_name() {
+        assert_eq!(type_of(&torque("let m = f * r"), "m"), "Torque");
+        assert_eq!(type_of(&torque("let m = r * f"), "m"), "Torque");
+        assert_eq!(type_of(&torque("let w = f * d"), "w"), "Work");
+        assert_eq!(codes(&torque("let m : Torque = f * r")), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn torque_is_not_work() {
+        assert_eq!(codes(&torque("let w : Work = f * r")), vec!["E0102"]);
+        let call = "extern work_done(Work) -> Energy\nlet x = work_done(f * r)";
+        assert_eq!(codes(&torque(call)), vec!["E0102"]);
+    }
+
+    #[test]
+    fn a_plain_energy_can_be_named_once() {
+        // A-Kind: a plain quantity of the right dimension receives the kind.
+        assert_eq!(
+            codes(&torque("param m : Torque = 50 [N*m]")),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn adding_torque_and_work_is_w0101() {
+        assert_eq!(codes(&torque("let e = f * r + f * d")), vec!["W0101"]);
+        // The plain root: an energy (dimensions print in base dimensions).
+        assert_eq!(
+            type_of(&torque("let e = f * r + f * d"), "e"),
+            "Length^2 * Mass * Time^-2"
+        );
+    }
+
+    #[test]
+    fn invalid_named_products_are_e0110() {
+        // Two names for one product.
+        assert_eq!(
+            codes(&torque("kind Moment = Force * LeverArm")),
+            vec!["E0110"]
+        );
+        // Only another name for a single kind.
+        assert_eq!(codes(&torque("kind Arm = LeverArm")), vec!["E0110"]);
+        // No kind in it: that is a dimension.
+        assert_eq!(codes("kind Energy2 = Force * Length"), vec!["E0110"]);
+        // A kind below a named product.
+        assert_eq!(codes(&torque("kind Clamp : Torque")), vec!["E0110"]);
+    }
+
+    #[test]
+    fn named_product_with_unknown_factor_is_e0103() {
+        assert_eq!(codes("kind Torque = Force * Arm"), vec!["E0103"]);
+    }
+
+    #[test]
+    fn a_subkind_factor_gives_a_subtype() {
+        // K7 rule 3: Force * GlassThickness <: Force * Thickness.
+        let source = "kind GlassThickness : Thickness\n\
+                      kind Pull = Force * Thickness\n\
+                      param f : Force = 1 N\n\
+                      param g : GlassThickness = 6 mm\n\
+                      let p : Pull = f * g";
+        assert_eq!(codes(source), Vec::<&str>::new());
+        // But not the other way round.
+        let back = "kind GlassThickness : Thickness\n\
+                    kind GlassPull = Force * GlassThickness\n\
+                    param f : Force = 1 N\n\
+                    param t : Thickness = 6 mm\n\
+                    let p : GlassPull = f * t";
+        assert_eq!(codes(back), vec!["E0102"]);
     }
 
     #[test]

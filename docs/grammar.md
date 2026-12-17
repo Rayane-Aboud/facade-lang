@@ -57,7 +57,8 @@ decl           = dimension_decl | unit_decl | kind_decl | extern_decl
 
 dimension_decl = "dimension" , IDENT , [ "=" , dim_type ] ;
 unit_decl      = "unit" , IDENT , ( ":" , IDENT | "=" , quantity ) ;
-kind_decl      = "kind" , IDENT , ":" , dim_type ;
+kind_decl      = "kind" , IDENT , ( ":" , dim_type      (* a kind below its parent *)
+                                  | "=" , dim_type ) ;  (* a named product *)
 extern_decl    = "extern" , IDENT , "(" , [ type , { "," , type } ] , ")" ,
                  "->" , type ;
 param_decl     = "param" , IDENT , ":" , type , [ "=" , expr ] ,
@@ -79,8 +80,8 @@ dim_factor = IDENT , [ "^" , int ]
 int        = [ "-" ] , NUMBER ;          (* NUMBER must be a whole number *)
 ```
 
-An `IDENT` in a type can name a dimension (`Length`), a kind (`Thickness`) or
-a geometry type (`Curve`, `Surface`, `Solid`). Which one it is gets decided
+An `IDENT` in a type can name a dimension (`Length`), a kind (`Thickness`), a
+named product (`Torque`) or a geometry type (`Curve`, `Surface`, `Solid`). Which one it is gets decided
 by name resolution, not by the grammar.
 
 ### Quantities and units

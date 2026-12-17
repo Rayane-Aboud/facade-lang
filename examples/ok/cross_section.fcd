@@ -1,0 +1,17 @@
+-- A named product used in a mass calculation: the cross-section of a
+-- mullion is its thickness times its width. The kinds are kept through
+-- the arithmetic, and the result is still accepted as a plain Mass.
+
+kind Width            : Length
+kind MemberLength     : Length
+kind CrossSectionArea = Thickness * Width
+
+extern section_check(CrossSectionArea) -> Pressure
+
+param depth  : Thickness    = 150 mm
+param width  : Width        = 60 mm
+param height : MemberLength = 3.6 m
+
+let section = depth * width                        -- inferred: CrossSectionArea
+let check   = section_check(section)
+let mass : Mass = section * height * 2700 [kg/m^3] -- aluminium

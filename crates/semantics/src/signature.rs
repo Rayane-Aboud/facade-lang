@@ -2,12 +2,15 @@
 //! global declarations `dimension`, `unit`, `kind` and `extern`, and the
 //! relations on types that use them: `dim`, subtyping `<:` and join `⊔`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use diagnostics::{Diagnostic, Span};
-use syntax::ast::{Decl, DeclKind, Name, Product, ProductKind, Quantity, Type, TypeKind, UnitDef};
+use syntax::ast::{
+    Decl, DeclKind, KindDef, Name, Product, ProductKind, Quantity, Type, TypeKind, UnitDef,
+};
 
 use crate::dimension::Dimension;
+use crate::kind_expr::KindExpr;
 use crate::types::{GEOMETRY, Ty};
 
 /// A unit `(d, s)`: a dimension and its scale to SI (section 2.3).
@@ -32,6 +35,8 @@ pub struct Signature {
     has_base_unit: HashSet<String>,
     /// Each kind and its parent: another kind, or a plain `Q(d)`.
     kinds: HashMap<String, Ty>,
+    /// Named products (decision K6): `Torque` for `Force * LeverArm`.
+    named: HashMap<String, KindExpr>,
     externs: HashMap<String, Extern>,
 }
 
@@ -53,12 +58,17 @@ impl Signature {
                 }
             }
             DeclKind::Unit { name, definition } => self.declare_unit(name, definition, diags),
-            DeclKind::Kind { name, parent } => {
+            DeclKind::Kind { name, definition } => {
                 if !self.is_new_type_name(name, diags) {
                     return;
                 }
-                if let Some(parent) = self.kind_parent(parent, diags) {
-                    self.kinds.insert(name.text.clone(), parent);
+                match definition {
+                    KindDef::Parent(parent) => {
+                        if let Some(parent) = self.kind_parent(parent, diags) {
+                            self.kinds.insert(name.text.clone(), parent);
+                        }
+                    }
+                    KindDef::Product(p) => self.declare_named(name, p, diags),
                 }
             }
             DeclKind::Extern {
@@ -133,10 +143,66 @@ impl Signature {
         self.units.insert(name.text.clone(), unit);
     }
 
+    /// A named product `kind Torque = Force * LeverArm` (section 2.9,
+    /// decision K6): an alias for its kind expression. E0110 if the product
+    /// has no kind in it, is a single kind, or already has a name.
+    fn declare_named(&mut self, name: &Name, p: &Product, diags: &mut Vec<Diagnostic>) {
+        let Some(k) = self.product_kind(p, diags) else {
+            return;
+        };
+        let problem = if k.is_plain() {
+            Some(format!(
+                "`{}` has no kind in it, only the dimension `{}`; declare it with \
+                 `dimension {} = ...` instead",
+                name.text,
+                k.residual(),
+                name.text
+            ))
+        } else if let Some(single) = k.single() {
+            Some(format!(
+                "`{}` would only be another name for the kind `{single}`",
+                name.text
+            ))
+        } else {
+            self.name_of(&k).map(|other| {
+                format!(
+                    "`{}` and `{other}` would name the same product `{k}`",
+                    name.text
+                )
+            })
+        };
+        match problem {
+            Some(message) => error(diags, "E0110", message, p.span.clone()),
+            None => {
+                self.named.insert(name.text.clone(), k);
+            }
+        }
+    }
+
+    /// The name of a named product equal to `k`, if there is one.
+    fn name_of(&self, k: &KindExpr) -> Option<&str> {
+        self.named
+            .iter()
+            .find(|(_, named)| *named == k)
+            .map(|(n, _)| n.as_str())
+    }
+
+    /// `τ`, displayed with its name if it equals a named product (K6).
+    pub fn with_name(&self, ty: Ty) -> Ty {
+        match ty {
+            Ty::Kind(k) => {
+                let name = self.name_of(&k).map(str::to_string);
+                Ty::Kind(k.named(name))
+            }
+            other => other,
+        }
+    }
+
     /// Dimensions, kinds and geometry types share one namespace.
     fn is_new_type_name(&self, name: &Name, diags: &mut Vec<Diagnostic>) -> bool {
         let taken = self.dimensions.contains_key(&name.text)
             || self.kinds.contains_key(&name.text)
+            || self.named.contains_key(&name.text)
             || GEOMETRY.contains(&name.text.as_str());
         if taken {
             duplicate(name, diags);
@@ -149,7 +215,15 @@ impl Signature {
     fn kind_parent(&self, parent: &Product, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
         match &parent.kind {
             ProductKind::Atom { name, power: 1 } if self.kinds.contains_key(&name.text) => {
-                Some(Ty::Kind(name.text.clone()))
+                Some(Ty::kind(&name.text))
+            }
+            ProductKind::Atom { name, power: 1 } if self.named.contains_key(&name.text) => {
+                let message = format!(
+                    "a kind cannot be declared below the named product `{}` yet",
+                    name.text
+                );
+                error(diags, "E0110", message, name.span.clone());
+                None
             }
             _ => self.product_dimension(parent, diags).map(Ty::Quantity),
         }
@@ -162,10 +236,10 @@ impl Signature {
                 ProductKind::Atom { name, power: 1 } if GEOMETRY.contains(&name.text.as_str()) => {
                     Some(Ty::Geometry(name.text.clone()))
                 }
-                ProductKind::Atom { name, power: 1 } if self.kinds.contains_key(&name.text) => {
-                    Some(Ty::Kind(name.text.clone()))
-                }
-                _ => self.product_dimension(p, diags).map(Ty::Quantity),
+                // Decision K4: kinds in a product type are kept as factors.
+                _ => self
+                    .product_kind(p, diags)
+                    .map(|k| self.with_name(Ty::norm(k))),
             },
             // `Tol<T, q>` means `⟦T⟧`; Feature 1 only checks the dimension of q.
             TypeKind::Tol { inner, tolerance } => {
@@ -191,36 +265,43 @@ impl Signature {
         }
     }
 
-    /// The meaning `⟦p⟧` of a dimension expression (section 2.2). A kind
-    /// inside a product contributes only its dimension (section 3.2).
-    pub fn product_dimension(&self, p: &Product, diags: &mut Vec<Diagnostic>) -> Option<Dimension> {
+    /// The kind expression of a product of dimensions, kinds and named
+    /// products (section 2.9): `Force * LeverArm`, `BayWidth^2 * FloorHeight`.
+    pub fn product_kind(&self, p: &Product, diags: &mut Vec<Diagnostic>) -> Option<KindExpr> {
         match &p.kind {
             ProductKind::Atom { name, power } => {
-                let d = match self.dimensions.get(&name.text) {
-                    Some(d) => Some(d.clone()),
-                    None => self.dim(&Ty::Kind(name.text.clone())),
+                let k = if let Some(d) = self.dimensions.get(&name.text) {
+                    KindExpr::plain(d.clone())
+                } else if self.kinds.contains_key(&name.text) {
+                    KindExpr::kind(&name.text)
+                } else if let Some(k) = self.named.get(&name.text) {
+                    k.clone()
+                } else {
+                    let message = format!("unknown dimension or kind `{}`", name.text);
+                    error(diags, "E0103", message, name.span.clone());
+                    return None;
                 };
-                match d {
-                    Some(d) => Some(d.pow(*power)),
-                    None => {
-                        let message = format!("unknown dimension `{}`", name.text);
-                        error(diags, "E0103", message, name.span.clone());
-                        None
-                    }
-                }
+                Some(k.pow(*power))
             }
             ProductKind::Mul(a, b) => {
                 // Both sides first, so errors in both are reported.
-                let a = self.product_dimension(a, diags);
-                let b = self.product_dimension(b, diags);
-                Some(&a? * &b?)
+                let a = self.product_kind(a, diags);
+                let b = self.product_kind(b, diags);
+                Some(a?.mul(&b?))
             }
             ProductKind::Div(a, b) => {
-                let a = self.product_dimension(a, diags);
-                let b = self.product_dimension(b, diags);
-                Some(&a? / &b?)
+                let a = self.product_kind(a, diags);
+                let b = self.product_kind(b, diags);
+                Some(a?.div(&b?))
             }
         }
+    }
+
+    /// The meaning `⟦p⟧` of a dimension expression (section 2.2): the
+    /// dimension of its kind expression, so a kind contributes its dimension.
+    pub fn product_dimension(&self, p: &Product, diags: &mut Vec<Diagnostic>) -> Option<Dimension> {
+        let k = self.product_kind(p, diags)?;
+        self.dim(&Ty::norm(k))
     }
 
     /// The meaning of a unit expression (section 2.3): dimensions combine as
@@ -270,49 +351,140 @@ impl Signature {
         }
     }
 
-    /// `dim(τ)` (section 2.5). `None` for geometry.
+    /// `dim(τ)` (sections 2.5 and 2.9). `None` for geometry.
     pub fn dim(&self, ty: &Ty) -> Option<Dimension> {
         match ty {
             Ty::Quantity(d) => Some(d.clone()),
-            Ty::Kind(_) => self.dim(&self.parent(ty)?),
+            Ty::Kind(k) => k.dim(|name| self.kind_dim(name)),
             Ty::Geometry(_) => None,
         }
     }
 
-    /// `parent(k)` (section 2.6). Only kinds have a parent.
+    /// The dimension of a declared kind: the dimension at the root of its tree.
+    fn kind_dim(&self, name: &str) -> Option<Dimension> {
+        match self.kinds.get(name)? {
+            Ty::Quantity(d) => Some(d.clone()),
+            parent => self.dim(parent),
+        }
+    }
+
+    /// `parent(k)` (section 2.6). Only single declared kinds have a parent.
     pub fn parent(&self, ty: &Ty) -> Option<Ty> {
         match ty {
-            Ty::Kind(k) => self.kinds.get(k).cloned(),
+            Ty::Kind(k) => self.kinds.get(k.single()?).cloned(),
             _ => None,
         }
     }
 
-    /// Subtyping `τ₁ <: τ₂` (section 2.6): go up from τ₁ by S-Kind, one parent
-    /// at a time, until τ₂ is found (S-Refl, S-Trans) or there is no parent.
-    pub fn is_subtype(&self, sub: &Ty, sup: &Ty) -> bool {
-        let mut current = Some(sub.clone());
-        while let Some(ty) = current {
-            if ty == *sup {
+    /// `K <: K'` for two declared kinds: go up from K by S-Kind, one parent at
+    /// a time, until K' is found (S-Refl, S-Trans) or the root is reached.
+    fn kind_below(&self, sub: &str, sup: &str) -> bool {
+        let mut current = Some(sub);
+        while let Some(k) = current {
+            if k == sup {
                 return true;
             }
-            current = self.parent(&ty);
+            current = match self.kinds.get(k) {
+                Some(Ty::Kind(parent)) => parent.single(),
+                _ => None,
+            };
         }
         false
     }
 
-    /// The join `τ₁ ⊔ τ₂` (section 2.6): the nearest ancestor of τ₁ that is
-    /// also above τ₂. Both must have the same dimension; then the root `Q(d)`
-    /// is always a common ancestor.
+    /// How many parents a declared kind has above it.
+    fn depth(&self, name: &str) -> usize {
+        match self.kinds.get(name) {
+            Some(Ty::Kind(parent)) => 1 + parent.single().map_or(0, |p| self.depth(p)),
+            _ => 0,
+        }
+    }
+
+    /// Subtyping `τ₁ <: τ₂` (sections 2.6 and 2.9, decision K7).
+    ///
+    /// 1. Equal types are subtypes of each other.
+    /// 2. Every quantity type is a subtype of its root `Q(dim τ)`.
+    /// 3. Monotone in positive factors: each positive kind factor of τ₂ must
+    ///    be matched by a factor of τ₁ below it in the kind tree. Unmatched
+    ///    factors of τ₁ are lifted to their root (their dimension).
+    /// 4. Negative factors must be equal: contravariance is an open question.
+    ///
+    /// For single kinds this is exactly S-Refl, S-Kind and S-Trans.
+    pub fn is_subtype(&self, sub: &Ty, sup: &Ty) -> bool {
+        match (sub, sup) {
+            (Ty::Geometry(a), Ty::Geometry(b)) => a == b,
+            (Ty::Geometry(_), _) | (_, Ty::Geometry(_)) => false,
+            (_, Ty::Quantity(d)) => self.dim(sub).as_ref() == Some(d),
+            (Ty::Quantity(_), Ty::Kind(_)) => false,
+            (Ty::Kind(a), Ty::Kind(b)) => {
+                self.dim(sub) == self.dim(sup) && self.factors_below(a, b)
+            }
+        }
+    }
+
+    /// Rules 3 and 4 of `is_subtype`.
+    fn factors_below(&self, a: &KindExpr, b: &KindExpr) -> bool {
+        let negative = |k: &KindExpr| -> BTreeMap<String, i32> {
+            k.kinds()
+                .iter()
+                .filter(|(_, e)| **e < 0)
+                .map(|(n, e)| (n.clone(), *e))
+                .collect()
+        };
+        if negative(a) != negative(b) {
+            return false;
+        }
+        // One entry per copy: `Thickness^2` gives two.
+        let mut copies: Vec<&str> = a
+            .kinds()
+            .iter()
+            .filter(|(_, e)| **e > 0)
+            .flat_map(|(n, e)| std::iter::repeat_n(n.as_str(), *e as usize))
+            .collect();
+        let mut targets: Vec<(&str, i32)> = b
+            .kinds()
+            .iter()
+            .filter(|(_, e)| **e > 0)
+            .map(|(n, e)| (n.as_str(), *e))
+            .collect();
+        // Deepest targets first. Kinds form a forest, so any copy that fits
+        // a deep target also fits every shallower target on the same branch:
+        // taking any fitting copy is never a wrong choice.
+        targets.sort_by_key(|(n, _)| std::cmp::Reverse(self.depth(n)));
+        for (target, count) in targets {
+            for _ in 0..count {
+                match copies.iter().position(|c| self.kind_below(c, target)) {
+                    Some(i) => {
+                        copies.swap_remove(i);
+                    }
+                    None => return false,
+                }
+            }
+        }
+        true
+    }
+
+    /// The join `τ₁ ⊔ τ₂` (sections 2.6 and 2.9). Both must have the same
+    /// dimension. If one is a subtype of the other, the larger one. For two
+    /// single kinds, their nearest common ancestor in the tree. Otherwise
+    /// the root `Q(d)`, which is above both.
     pub fn join(&self, a: &Ty, b: &Ty) -> Ty {
+        if self.is_subtype(a, b) {
+            return b.clone();
+        }
+        if self.is_subtype(b, a) {
+            return a.clone();
+        }
         let mut current = a.clone();
-        loop {
-            if self.is_subtype(b, &current) {
-                return current;
+        while let Some(parent) = self.parent(&current) {
+            if self.is_subtype(b, &parent) {
+                return parent;
             }
-            match self.parent(&current) {
-                Some(parent) => current = parent,
-                None => return current,
-            }
+            current = parent;
+        }
+        match self.dim(a) {
+            Some(d) => Ty::Quantity(d),
+            None => a.clone(),
         }
     }
 
@@ -356,7 +528,7 @@ mod tests {
     }
 
     fn kind(name: &str) -> Ty {
-        Ty::Kind(name.to_string())
+        Ty::kind(name)
     }
 
     /// The kind forest of section 2.4.
@@ -453,6 +625,57 @@ mod tests {
         assert!(!sig.is_subtype(&kind("Inset"), &kind("Thickness"))); // the Fig. 5 swap
         assert!(!sig.is_subtype(&length(), &area));
         assert!(!sig.is_subtype(&curve, &surface));
+    }
+
+    // Kind expressions (section 2.9, decision K7)
+
+    fn expr(factors: &[(&str, i32)], residual: Dimension) -> Ty {
+        let k = factors.iter().fold(KindExpr::plain(residual), |k, (n, e)| {
+            k.mul(&KindExpr::kind(n).pow(*e))
+        });
+        Ty::norm(k)
+    }
+
+    #[test]
+    fn subtyping_of_kind_expressions() {
+        let (sig, _) = declare_all(KINDS);
+        let one = Dimension::one;
+        let l = || Dimension::base("Length");
+        let glass_sq = expr(&[("GlassThickness", 2)], one());
+        let glass_t = expr(&[("GlassThickness", 1), ("Thickness", 1)], one());
+        let thick_sq = expr(&[("Thickness", 2)], one());
+        let thick_len = expr(&[("Thickness", 1)], l());
+        // Rule 3: each positive factor may go up its own branch.
+        assert!(sig.is_subtype(&glass_sq, &thick_sq));
+        assert!(sig.is_subtype(&glass_sq, &glass_t));
+        assert!(sig.is_subtype(&glass_t, &thick_sq));
+        assert!(!sig.is_subtype(&thick_sq, &glass_sq));
+        // An unmatched factor is lifted to its root.
+        assert!(sig.is_subtype(&glass_sq, &thick_len));
+        assert!(!sig.is_subtype(&thick_len, &thick_sq));
+        // Rule 2: everything is below its root.
+        assert!(sig.is_subtype(&glass_sq, &Ty::Quantity(l().pow(2))));
+        // Different branches stay apart.
+        let inset_t = expr(&[("Inset", 1), ("Thickness", 1)], one());
+        assert!(!sig.is_subtype(&inset_t, &thick_sq));
+        // Rule 4: negative factors must be equal (no contravariance yet).
+        let per_glass = expr(&[("GlassThickness", -1)], l().pow(2));
+        let per_thick = expr(&[("Thickness", -1)], l().pow(2));
+        assert!(!sig.is_subtype(&per_glass, &per_thick));
+        assert!(!sig.is_subtype(&per_thick, &per_glass));
+        assert!(sig.is_subtype(&per_glass, &per_glass));
+    }
+
+    #[test]
+    fn join_of_kind_expressions() {
+        let (sig, _) = declare_all(KINDS);
+        let one = Dimension::one;
+        let glass_sq = expr(&[("GlassThickness", 2)], one());
+        let thick_sq = expr(&[("Thickness", 2)], one());
+        let inset_sq = expr(&[("Inset", 2)], one());
+        let area = Ty::Quantity(Dimension::base("Length").pow(2));
+        assert_eq!(sig.join(&glass_sq, &thick_sq), thick_sq);
+        assert_eq!(sig.join(&inset_sq, &thick_sq), area);
     }
 
     #[test]
