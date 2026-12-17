@@ -1,0 +1,19 @@
+-- expect: W0201
+-- A false warning, shown on purpose: the dependency problem.
+--
+-- `gap` is `bay - panel`, so `panel + gap` is exactly `bay`, and the rule
+-- always holds. But interval arithmetic treats each use of a name as
+-- independent: `panel + (bay - panel)` gets the tolerance of `panel` twice.
+-- The checker can give false warnings like this one, never a false
+-- acceptance. Tracking which tolerances are shared is research question 2.
+
+kind ModuleWidth : Length
+kind PanelWidth  : ModuleWidth
+kind BayWidth    : ModuleWidth
+
+param panel : PanelWidth = 1200 mm +/- 2 mm
+param bay   : BayWidth   = 1210 mm
+
+let gap = bay - panel
+
+check panel + gap <= bay

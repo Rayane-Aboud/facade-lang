@@ -49,11 +49,11 @@ Full examples: [`examples/ok`](examples/ok) (a curtain wall, an office building,
 | Part | What it does |
 |---|---|
 | Lexer and parser | Hand-written, with error recovery so one run reports every error; readable messages with [ariadne](https://github.com/zesterer/ariadne) |
-| Type checker | Dimensions as an abelian group, units, user-defined kinds with subtyping, inferred types for every `let`. Tolerances and refinements (`where pane > 6 mm`) are parsed; checking them is the next milestone |
-| `facadec` CLI | `facadec check file.fcd`, with exit codes scripts can rely on (0 accepted, 1 rejected, 2 usage error) |
-| WASM playground | Editor with live diagnostics, inferred types and a 3D preview of the design, deployed by CI to GitHub Pages |
+| Type checker | Dimensions as an abelian group, units, user-defined kinds with subtyping, and a kind algebra: products keep their kinds (`Force * LeverArm` is a `Torque`, not a `Work`). Design rules (`where pane > 6 mm`) are decided when the values are known, and tolerance stack-ups are checked in the worst case (`check 3 * panel + 2 * joint <= bay`). Construction plans check install order (preview) |
+| `facadec` CLI | `facadec check file.fcd`, with exit codes scripts can rely on (0 accepted, possibly with warnings; 1 rejected; 2 usage error) |
+| Demo site and playground | Seven animated scenarios driven by the real checker in WebAssembly, a presentation mode (`?present`, arrow keys), and an editor with live diagnostics, inferred types and a 3D preview. Deployed by CI to GitHub Pages |
 | VS Code extension | Syntax highlighting and unit completion for `.fcd` files |
-| Docs | [Grammar (EBNF)](docs/grammar.md), [typing rules for dimensions](docs/feature-1-dimensions.md), [error codes](docs/errors.md), [architecture](docs/architecture.md) |
+| Docs | [Grammar (EBNF)](docs/grammar.md), [typing rules for dimensions and kinds](docs/feature-1-dimensions.md), [tolerances and design rules](docs/feature-2-tolerances.md), [construction order (preview)](docs/feature-3-construction.md), [error codes](docs/errors.md), [architecture](docs/architecture.md) |
 
 ## Architecture
 
@@ -102,8 +102,13 @@ tests on every push, including a corpus test over every file in `examples/`.
 | M0 workspace, CLI, CI | done |
 | M1 lexer, parser, error messages, editor support | done |
 | M2 dimensions, units and kinds (Feature 1) | done |
-| M5 WASM playground with 3D preview | done |
-| M3 tolerances and refinements, M4 construction plans (typestate) | next |
+| M2b kind algebra: kinds kept through `*`, `/`, `^`; named products | done |
+| M3 tolerances and design rules (Feature 2): `where` decided, worst-case stack-up | partly done: tolerance dependencies are over-approximated |
+| M4 construction plans (Feature 3): install order | preview: one rule (install on an installed part) |
+| M5 WASM playground with 3D preview, demo scenarios, presentation mode | done |
+| Export to Python, C# and IFC | future work |
+
+207 tests: unit, property and corpus tests over every file in `examples/`.
 
 ## License
 

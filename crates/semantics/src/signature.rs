@@ -91,6 +91,7 @@ impl Signature {
             }
             DeclKind::Param { .. }
             | DeclKind::Let { .. }
+            | DeclKind::Check { .. }
             | DeclKind::Component { .. }
             | DeclKind::Plan { .. } => {}
         }
@@ -488,6 +489,61 @@ impl Signature {
         }
     }
 
+    /// A unit to show values of dimension `d` in messages, and its scale:
+    /// `preferred` if it is a unit of `d` (the unit written in the rule),
+    /// else `mm` for lengths (the convention in building design), else a
+    /// unit of scale 1 (`m`, `N`, `Pa`), else none.
+    pub fn display_unit(&self, d: &Dimension, preferred: Option<&str>) -> Option<(String, f64)> {
+        let of_d = |name: &str| {
+            self.units
+                .get(name)
+                .filter(|u| u.dimension == *d)
+                .map(|u| (name.to_string(), u.scale))
+        };
+        if let Some(u) = preferred.and_then(of_d) {
+            return Some(u);
+        }
+        if let Some(u) = of_d("mm") {
+            return Some(u);
+        }
+        let mut si: Vec<&String> = self
+            .units
+            .iter()
+            .filter(|(_, u)| u.dimension == *d && u.scale == 1.0)
+            .map(|(n, _)| n)
+            .collect();
+        si.sort();
+        si.first().and_then(|n| of_d(n))
+    }
+
+    /// The chain of a type up the kind tree, for messages: `GlassThickness`,
+    /// `Thickness`, `Length`. A kind expression is followed by its
+    /// dimension, and a dimension is shown alone.
+    pub fn chain(&self, ty: &Ty) -> Vec<String> {
+        let mut chain = vec![ty.to_string()];
+        let mut current = ty.clone();
+        while let Some(parent) = self.parent(&current) {
+            chain.push(parent.to_string());
+            current = parent;
+        }
+        if let (Ty::Kind(_), Some(d)) = (&current, self.dim(&current)) {
+            chain.push(d.to_string());
+        }
+        chain
+    }
+
+    /// Every declared kind and its parent, as text, sorted by name: the
+    /// kind tree, for tools such as the playground.
+    pub fn kind_tree(&self) -> Vec<(String, String)> {
+        let mut tree: Vec<(String, String)> = self
+            .kinds
+            .iter()
+            .map(|(k, parent)| (k.clone(), parent.to_string()))
+            .collect();
+        tree.sort();
+        tree
+    }
+
     /// The type of an `extern` function, if it is declared.
     pub fn extern_fn(&self, name: &str) -> Option<&Extern> {
         self.externs.get(name)
@@ -499,6 +555,7 @@ pub(crate) fn error(diags: &mut Vec<Diagnostic>, code: &'static str, message: St
         code,
         message,
         span,
+        ..Default::default()
     });
 }
 

@@ -1,0 +1,11 @@
+-- expect: E0301
+-- Construction order (preview): the glazing is installed on the frame
+-- before the frame itself is installed. Swap the two steps to fix it.
+
+component frame   : Solid
+component glazing : Solid
+
+plan facade {
+  install glazing on frame;
+  install frame;
+}

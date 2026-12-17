@@ -1,0 +1,7 @@
+-- expect: E0201
+-- A design rule from the specification: glass panes between 6 and 60 mm.
+-- The value is known, so the rule is checked here, before anything is built.
+
+kind PaneThickness : Thickness
+
+param pane : PaneThickness = 80 mm   where pane > 6 mm and pane < 60 mm

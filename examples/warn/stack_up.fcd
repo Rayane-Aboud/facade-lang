@@ -1,0 +1,16 @@
+-- expect: W0201
+-- Tolerance stack-up: three panels and two joints in one bay.
+-- At nominal the row is 3620 mm and fits the 3625 mm bay. In the worst
+-- case the row is 3632 mm and the bay only 3620 mm: it does not fit.
+
+-- One kind above the three widths says they may be added and compared.
+kind ModuleWidth : Length
+kind PanelWidth  : ModuleWidth
+kind JointWidth  : ModuleWidth
+kind BayWidth    : ModuleWidth
+
+param panel : PanelWidth = 1200 mm +/- 2 mm
+param joint : JointWidth =   10 mm +/- 3 mm
+param bay   : BayWidth   = 3625 mm +/- 5 mm
+
+check 3 * panel + 2 * joint <= bay

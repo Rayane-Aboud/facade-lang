@@ -3,12 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FacadeLang Playground</title>
-  <meta name="description" content="A typed language for design computation: the Fig. 5 slider swap becomes a compile-time error.">
+  <title>FacadeLang: catch the wrong number before it becomes the wrong building</title>
+  <meta name="description" content="A typed language for building design. Your script knows it's a length. FacadeLang knows it's a thickness.">
+
+  <!-- Fonts and libraries, pinned. Save the page (with its files) to present offline. -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.1.0/index.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.1.0/400.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.1.0/500.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
   <link rel="stylesheet" href="style.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/mode/simple.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -17,143 +24,316 @@
       }
     }
   </script>
+  <script type="module" src="story.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
 
-<header class="wrap top">
-  <h1>FacadeLang</h1>
-  <p class="lead">
-    A typed language for façade design. Units, dimensions and <em>kinds of quantity</em>
-    are part of the type, so the slider swap of paper Fig. 5 becomes a compile-time error.
-  </p>
-  <p class="cite">
-    Builds on Aish, Fisher, Orchard, Torry.
-    <a href="https://doi.org/10.1145/3689492.3689812"><em>Programming Languages for the Future of Design Computation</em></a>.
-    Onward! 2024.
-  </p>
-</header>
+<nav class="topbar" aria-label="Sections">
+  <a class="brand" href="#top">FacadeLang</a>
+  <div class="topbar-links">
+    <a href="#problem">Problem</a>
+    <a href="#scenarios">Scenarios</a>
+    <a href="#rigour">Rigour</a>
+    <a href="#playground">Playground</a>
+    <a class="present-link" href="?present">Present ▸</a>
+  </div>
+</nav>
 
-<main>
-  <section id="playground" class="wrap">
-    <div class="toolbar">
-      <label for="example">Example</label>
-      <select id="example"></select>
-      <span id="status" class="status">loading the checker…</span>
-    </div>
+<main id="top">
 
-    <div class="app">
-      <div class="pane editor-pane"><textarea id="source"></textarea></div>
-      <div class="pane view-pane">
-        <div id="view" class="view"></div>
-        <div id="view-banner" class="view-banner"></div>
-            <p class="view-help">drag to rotate · scroll to zoom · right-drag to pan · double-click to fit</p>
+  <!-- 1 · Hero -->
+  <section class="scene hero" id="hero" data-scene>
+    <div class="grid">
+      <div class="hero-text">
+        <p class="eyebrow">A typed language for building design</p>
+        <h1>Your script knows it’s a length. <span class="kind-word">FacadeLang</span> knows it’s a thickness.</h1>
+        <p class="hero-line">Catch the wrong number before it becomes the wrong building.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="#scenarios">See it check a design</a>
+          <a class="button" href="#playground">Open the playground</a>
+        </div>
       </div>
+      <figure class="hero-figure" aria-label="A façade panel, with the kind of each dimension, and the kind tree">
+        <svg id="hero-panel" class="panel-drawing" viewBox="0 0 520 380" role="img"></svg>
+        <svg id="hero-tree" class="tree" role="img" aria-label="The kind tree"></svg>
+      </figure>
     </div>
-
-    <div class="tabs" role="tablist">
-      <button class="tab active" data-tab="diagnostics" role="tab">Diagnostics</button>
-      <button class="tab" data-tab="types" role="tab">Types (Γ)</button>
-    </div>
-    <div class="tab-panels">
-      <pre id="diagnostics" class="tab-panel diagnostics"></pre>
-      <div id="types" class="tab-panel" hidden>
-        <table id="bindings">
-          <thead><tr><th>name</th><th>type</th><th>value (SI)</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </div>
-
-    <p class="hint">
-      The checker is the Rust implementation compiled to WebAssembly; it runs in your
-      browser as you type. The geometry built-ins are opaque in the language: the 3D view
-      runs simple stand-ins for them (a Curve input is a 4 m × 3 m bay). Like an untyped
-      visual tool, the view runs even when the checker rejects the program, and then shows
-      the result in red.
-    </p>
+    <p class="scroll-cue" aria-hidden="true">scroll</p>
   </section>
 
-  <section class="wrap">
-    <h2>The bug</h2>
-    <p>
-      In paper Fig. 5, a façade panel is built from three unnamed number sliders:
-      inset = −1, offset = 0, thickness = 0.9. Connect the inset slider where the
-      thickness should go, and Dynamo builds a wrong panel without a word. In FacadeLang
-      every input has a name and a type:
-    </p>
-<pre class="snippet">param inset     : Inset     = -1.0 m
-param thickness : Thickness =  0.9 m
-let panel = thicken(mid, inset)    -- error[E0102]: expected Thickness, found Inset</pre>
-    <p>
-      Both values are lengths, so a checker with units alone would accept the swap. But an
-      inset and a thickness are different <em>kinds</em> of length, just as torque and
-      energy are different kinds of N·m. The checker knows this, and rejects the program.
-    </p>
+  <!-- 2 · The problem -->
+  <section class="scene" id="problem" data-scene>
+    <div class="grid">
+      <div class="col-text">
+        <p class="label-section">01 · The problem</p>
+        <h2>Three numbers, no names.</h2>
+        <p>In a visual design tool, a façade panel is built from three sliders: an inset, an offset and a thickness. To the tool they are just numbers.</p>
+        <p>Connect two wires the wrong way round, and the panel rebuilds with the inset as its thickness. Nothing warns.</p>
+        <p class="aside">In parametric design one edit regenerates every element that depends on it: one swapped wire, many wrong panels.</p>
+        <p class="source-note">From Aish, Fisher, Orchard and Torry, <a href="https://doi.org/10.1145/3689492.3689812"><em>Programming Languages for the Future of Design Computation</em></a>, Onward! 2024, Fig. 5.</p>
+      </div>
+      <div class="col-stage">
+        <svg id="problem-stage" class="stage" viewBox="0 0 640 400" role="img" aria-label="Three sliders wired into a panel; two wires swap"></svg>
+        <div class="stage-controls">
+          <button class="button small" data-replay="problem">Replay</button>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <section id="docs" class="wrap">
-    <h2>The language in one screen</h2>
-<pre class="snippet">-- domain concepts are declared, not hard-coded (the prelude declares SI and façades)
+  <!-- 3 · The idea -->
+  <section class="scene" id="idea" data-scene>
+    <div class="grid">
+      <div class="col-text">
+        <p class="label-section">02 · The idea</p>
+        <h2>Give every number its kind.</h2>
+        <p>The same panel, written in FacadeLang. Each input has a name and a <span class="kind-word">kind</span> of quantity: an inset and a thickness are both lengths, but they are not the same thing.</p>
+        <p>The swap is now caught when the program is checked, before anything is built. The message comes from the real checker, running in this page.</p>
+      </div>
+      <div class="col-stage">
+<pre class="code-card" id="idea-code"></pre>
+        <div class="checker-output" id="idea-output" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 · Scenarios -->
+  <section class="scenes-intro" id="scenarios">
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">03 · What it checks today</p>
+        <h2>Six checks, each one a program that runs.</h2>
+        <p>Every scenario below is a file from the project’s test suite. The animation is driven by the checker’s real output: change the checker, and the animation changes with it.</p>
+      </div>
+    </div>
+  </section>
+  <div id="scenario-list"></div>
+
+  <!-- 5 · Rigour -->
+  <section class="scene" id="rigour" data-scene>
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">04 · Why it is rigorous</p>
+        <h2>The checker follows the rules one to one.</h2>
+        <p>Each check is a typing rule, written down and argued for. The guarantees below are stated precisely, with what is proved and what is only tested.</p>
+      </div>
+    </div>
+    <div class="grid cards" id="rigour-cards">
+      <article class="card">
+        <p class="card-label">Rule T-Call</p>
+<pre class="rule">f : (σ₁ … σₙ) → σ    Γ ⊢ eᵢ : τᵢ    τᵢ &lt;: σᵢ
+──────────────────────────────────
+        Γ ⊢ f(e₁ … eₙ) : σ</pre>
+        <p>An argument must be of the expected kind, or of a kind below it in the tree. This is the rule that rejects the swap.</p>
+      </article>
+      <article class="card">
+        <p class="card-label">Theorem 1 · Dimensions</p>
+        <p>In an accepted program, both sides of every addition, tolerance and comparison have the same dimension.</p>
+        <p class="status-tag proved">Proof sketch, by induction on typing</p>
+      </article>
+      <article class="card">
+        <p class="card-label">Theorem 2 · Kinds</p>
+        <p>In an accepted program, every argument of every call has a kind below the expected one: an inset never reaches a thickness.</p>
+        <p class="status-tag proved">Proof sketch, by inversion</p>
+      </article>
+      <article class="card">
+        <p class="card-label">Theorem 3 · No relabelling</p>
+        <p>A value declared with a kind is either a plain quantity of the right dimension, or already of that kind. With the kind algebra, this also rules out laundering through arithmetic.</p>
+        <p class="status-tag proved">Proof sketch, by inversion</p>
+      </article>
+      <article class="card">
+        <p class="card-label">Tolerances</p>
+        <p>A design rule accepted without warning holds for every combination of values within the tolerances. The checker can warn too often, never accept too much.</p>
+        <p class="status-tag tested">Tested on random intervals · formal proof is PhD work</p>
+      </article>
+    </div>
+    <div class="grid">
+      <p class="col-text wide links-line">
+        The rules: <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/feature-1-dimensions.md">kinds and dimensions</a> ·
+        <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/feature-2-tolerances.md">tolerances and design rules</a> ·
+        <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/feature-3-construction.md">construction order (preview)</a>
+      </p>
+    </div>
+  </section>
+
+  <!-- 6 · Where it fits -->
+  <section class="scene" id="workflow" data-scene>
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">05 · Where it fits</p>
+        <h2>A check between the script and the model.</h2>
+        <p>FacadeLang does not replace the tools of a BIM workflow. It adds a check where mistakes are cheapest to fix: in the script, before the geometry exists.</p>
+      </div>
+    </div>
+    <ol class="chain" id="workflow-chain">
+      <li><span class="chain-step">Parametric script</span><span class="chain-note">the designer’s intent, with names and kinds</span></li>
+      <li class="is-ours"><span class="chain-step">FacadeLang check</span><span class="chain-note">kinds, design rules, tolerances</span></li>
+      <li class="is-future"><span class="chain-step">Export</span><span class="chain-note">Grasshopper, Revit, IFC · future work</span></li>
+      <li><span class="chain-step">Coordination</span><span class="chain-note">issues reported to the team</span></li>
+      <li><span class="chain-step">Model checking</span><span class="chain-note">of the finished model</span></li>
+    </ol>
+  </section>
+
+  <!-- 7 · What the PhD adds -->
+  <section class="scene" id="phd" data-scene>
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">06 · What the PhD adds</p>
+        <h2>From a working prototype to a proved foundation.</h2>
+      </div>
+    </div>
+    <div class="grid columns3" id="phd-columns">
+      <article>
+        <p class="card-label">Quantity kinds</p>
+        <p>An algebra of kinds that stays coherent under multiplication and division, with clear answers for the hard cases: angle or ratio, torque or work.</p>
+      </article>
+      <article>
+        <p class="card-label">Tolerance</p>
+        <p>Tolerances that know which parts they share, so a gap computed from a bay does not count the bay’s tolerance twice.</p>
+      </article>
+      <article>
+        <p class="card-label">Construction order</p>
+        <p>Components that move through stages, fabricated, delivered, installed, so an assembly sequence is checked like a program.</p>
+      </article>
+    </div>
+    <div class="grid">
+      <p class="col-text wide under-columns">Under all three: <b>soundness proofs</b>, <b>free theorems</b> for code that works on any kind, and an <b>evaluation with practising engineers</b> on real design fragments.</p>
+    </div>
+  </section>
+
+  <!-- 8 · After the PhD -->
+  <section class="scene" id="after" data-scene>
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">07 · After the PhD</p>
+        <h2>One checked source, code for every tool.</h2>
+        <p>The route into practice: a design is checked once in FacadeLang, then generated for the tools a practice already uses. Where the target has types, the kinds become types and its compiler keeps the guarantee. Where it has none, the generated code checks the kinds again at the boundary.</p>
+        <p class="status-tag future">Not built yet. Planned as a preview: export to Python for scripting environments.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 · Call to action -->
+  <section class="scene cta" id="contact" data-scene>
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">08 · Next</p>
+        <h2>Try it on your own numbers.</h2>
+        <ul class="cta-links">
+          <li><a href="#playground">The playground <span>edit a design and see it checked as you type</span></a></li>
+          <li><a href="https://github.com/Rayane-Aboud/facade-lang">The code <span>Rust, open source, tested on every change</span></a></li>
+          <li><a href="https://github.com/Rayane-Aboud/facade-lang/tree/main/docs">The formal notes <span>typing rules, decisions and proofs</span></a></li>
+        </ul>
+        <p class="contact">Rayane Aboud · <a href="https://rayaneaboud.dev">rayaneaboud.dev</a></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Playground -->
+  <section id="playground" class="playground">
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">Playground</p>
+        <h2>Edit a design, see it checked as you type.</h2>
+      </div>
+    </div>
+    <div class="playground-body">
+      <div class="toolbar">
+        <label for="example">Example</label>
+        <select id="example"></select>
+        <span id="status" class="status">loading the checker…</span>
+      </div>
+
+      <div class="app">
+        <div class="pane editor-pane"><textarea id="source"></textarea></div>
+        <div class="pane view-pane">
+          <div id="view" class="view"></div>
+          <div id="view-banner" class="view-banner"></div>
+          <p class="view-help">drag to rotate · scroll to zoom · right-drag to pan · double-click to fit</p>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="diagnostics" role="tab">Diagnostics</button>
+        <button class="tab" data-tab="types" role="tab">Types (Γ)</button>
+      </div>
+      <div class="tab-panels">
+        <pre id="diagnostics" class="tab-panel diagnostics"></pre>
+        <div id="types" class="tab-panel" hidden>
+          <table id="bindings">
+            <thead><tr><th>name</th><th>type</th><th>value (SI)</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <p class="hint">
+        The checker is the Rust implementation compiled to WebAssembly; it runs in your
+        browser as you type. The geometry built-ins are opaque in the language: the 3D view
+        runs simple stand-ins for them (a Curve input is a 4 m × 3 m bay). Like an untyped
+        visual tool, the view runs even when the checker rejects the program, and then shows
+        the result in red.
+      </p>
+    </div>
+  </section>
+
+  <!-- Reference -->
+  <section id="docs" class="reference">
+    <div class="grid">
+      <div class="col-text wide">
+        <p class="label-section">Reference</p>
+        <h2>The language in one screen.</h2>
+<pre class="code-card">-- domain concepts are declared, not hard-coded (the prelude declares SI and façades)
 dimension Length
-dimension Area = Length^2
-unit m  : Length
 unit mm = 0.001 m
 kind Thickness : Length                       -- a Length with a specific meaning
+kind Torque    = Force * LeverArm             -- a named product of kinds
 extern thicken(Surface, Thickness) -> Solid   -- geometry is opaque: only its type is known
 
--- a design: named, typed inputs and a dataflow of pure functions
-param thickness : Thickness = 0.9 m  where thickness > 0 m
+-- a design: named, typed inputs, design rules and a dataflow of pure functions
+param thickness : Thickness = 0.9 m +/- 2 mm  where thickness > 0 m
 let panel = thicken(mid, thickness)
-let vol   = area(mid) * thickness             -- inferred: Length^3</pre>
+let vol   = area(mid) * thickness             -- inferred: Thickness * Length^2
+check 3 * panel_w + 2 * joint <= bay          -- checked in the worst case</pre>
 
-    <ul class="rules">
-      <li><b>Dimensions.</b> <code>+</code>, <code>−</code> and comparisons need equal dimensions (E0101). <code>*</code>, <code>/</code> and <code>^</code> combine them, as an abelian group of exponent vectors: L² · L = L³, inferred without annotation.</li>
-      <li><b>Units</b> are normalised to SI and then erased: <code>2.5 mm</code> is the number 0.0025 of dimension Length.</li>
-      <li><b>Kinds</b> form a subtyping hierarchy: <code>Thickness &lt;: Length</code>. A plain <code>0.9 m</code> receives its kind once, where a name is declared. After that a kind cannot be relabelled, and an <code>Inset</code> never reaches a <code>Thickness</code> parameter (E0102).</li>
-      <li><b>Guarantee.</b> Well-typed programs are dimensionally homogeneous (Kennedy's dimension types) and kind-safe. The typing rules and proof sketches are in the <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/feature-1-dimensions.md">formal document for Feature 1</a>.</li>
-    </ul>
+        <h3>Codes</h3>
+        <table class="codes">
+          <tbody>
+            <tr><td>E0001–E0005</td><td>syntax errors (see <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/grammar.md">the grammar</a>)</td></tr>
+            <tr><td>E0101</td><td>dimension mismatch</td></tr>
+            <tr><td>E0102</td><td>kind mismatch (the Fig. 5 swap)</td></tr>
+            <tr><td>E0103 – E0109</td><td>unknown names and units, arity, duplicates, invalid units</td></tr>
+            <tr><td>E0110</td><td>invalid named product</td></tr>
+            <tr><td>W0101</td><td>warning: two kinds combined that share only their dimension</td></tr>
+            <tr><td>E0201</td><td>a design rule (<code>where</code>) is false</td></tr>
+            <tr><td>E0202</td><td>a check fails at nominal</td></tr>
+            <tr><td>W0201</td><td>warning: holds at nominal, fails in the worst case</td></tr>
+            <tr><td>E0301</td><td>installed on a component not installed yet (preview)</td></tr>
+          </tbody>
+        </table>
+        <p class="links-line">All codes, with examples: <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/errors.md">docs/errors.md</a></p>
 
-    <h3>Error codes</h3>
-    <table class="codes">
-      <tbody>
-        <tr><td>E0001–E0005</td><td>syntax errors (see <a href="https://github.com/Rayane-Aboud/facade-lang/blob/main/docs/grammar.md">the grammar</a>)</td></tr>
-        <tr><td>E0101</td><td>dimension mismatch</td></tr>
-        <tr><td>E0102</td><td>kind mismatch (the Fig. 5 swap)</td></tr>
-        <tr><td>E0103</td><td>unknown name</td></tr>
-        <tr><td>E0104</td><td>unknown unit</td></tr>
-        <tr><td>E0105</td><td>geometry used in arithmetic</td></tr>
-        <tr><td>E0106</td><td>wrong number of arguments</td></tr>
-        <tr><td>E0107</td><td>duplicate declaration</td></tr>
-        <tr><td>E0108</td><td>type mismatch (other)</td></tr>
-        <tr><td>E0109</td><td>invalid unit declaration</td></tr>
-      </tbody>
-    </table>
-
-    <details>
-      <summary>The standard prelude (built in, loaded before every program)</summary>
-      <pre id="prelude" class="snippet"></pre>
-    </details>
-  </section>
-
-  <section class="wrap">
-    <h2>Status</h2>
-    <p><b>Done:</b> lexer and parser with error recovery, readable diagnostics, the Feature 1 checker
-       (dimensions, units, kinds, subtyping, inference), unit, example and property-based tests
-       (dimension group laws), a command-line checker, and this WebAssembly playground.</p>
-    <p><b>Next:</b></p>
-    <ul>
-      <li><b>Tolerances</b> as intervals (Moore arithmetic); <code>where</code> clauses checked as <i>proved</i>, <i>error</i> or <i>cannot prove</i>; compatibility of tolerance stack-ups.</li>
-      <li><b>Construction order:</b> components as linear resources with typestate (Fabricated → Installed), rejecting invalid assembly sequences.</li>
-      <li>A hierarchy of warnings, and a Haskell reference checker for differential testing.</li>
-    </ul>
+        <details>
+          <summary>The standard prelude (built in, loaded before every program)</summary>
+          <pre id="prelude" class="code-card"></pre>
+        </details>
+      </div>
+    </div>
   </section>
 </main>
 
-<footer class="wrap">
-  Rayane Aboud · <a href="https://rayaneaboud.dev">rayaneaboud.dev</a> ·
-  <a href="https://github.com/Rayane-Aboud/facade-lang">source on GitHub</a>
+<footer>
+  <div class="grid">
+    <p class="col-text wide">
+      FacadeLang · a research prototype by Rayane Aboud · <a href="https://rayaneaboud.dev">rayaneaboud.dev</a> ·
+      <a href="https://github.com/Rayane-Aboud/facade-lang">source</a> ·
+      builds on Aish, Fisher, Orchard, Torry, <a href="https://doi.org/10.1145/3689492.3689812">Onward! 2024</a>
+    </p>
+  </div>
 </footer>
+
+<div class="present-hud" aria-hidden="true"><span id="present-count"></span> · ← → to move · Esc to leave</div>
 
 </body>
 </html>

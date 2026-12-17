@@ -115,6 +115,7 @@ impl Lexer<'_> {
             code: "E0001",
             message: format!("unexpected character `{c}`"),
             span: start..self.pos,
+            ..Default::default()
         });
     }
 

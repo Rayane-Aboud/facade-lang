@@ -57,6 +57,8 @@ pub enum DeclKind {
         ty: Option<Type>,
         value: Expr,
     },
+    /// `check 3 * panel + 2 * joint <= bay`: a design rule (Feature 2).
+    Check { predicate: Predicate },
     /// `component f1 : Frame`.
     Component { name: Name, ty: Name },
     /// `plan assembly { install f1; install g1 on f1; }`.

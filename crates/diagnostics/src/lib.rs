@@ -4,11 +4,17 @@ use std::ops::Range;
 
 pub type Span = Range<usize>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Diagnostic {
     pub code: &'static str,
     pub message: String,
     pub span: Span,
+    /// Extra lines that explain the reason, printed as `= note:`. For a kind
+    /// mismatch: the chain of each kind up the kind tree.
+    pub notes: Vec<String>,
+    /// `(expected, found)` for a type mismatch, so that tools such as the
+    /// playground can show them without reading the message text.
+    pub types: Option<(String, String)>,
 }
 
 impl Diagnostic {
@@ -50,11 +56,15 @@ pub fn render(diagnostic: &Diagnostic, file_name: &str, source: &str, color: boo
     } else {
         ReportKind::Warning
     };
-    Report::build(kind, span.clone())
+    let mut report = Report::build(kind, span.clone())
         .with_config(config)
         .with_code(diagnostic.code)
         .with_message(&diagnostic.message)
-        .with_label(Label::new(span).with_message(&diagnostic.message))
+        .with_label(Label::new(span).with_message(&diagnostic.message));
+    if !diagnostic.notes.is_empty() {
+        report = report.with_note(diagnostic.notes.join("\n"));
+    }
+    report
         .finish()
         .write((file_name, Source::from(source)), &mut out)
         .expect("writing to a Vec cannot fail");
@@ -71,6 +81,7 @@ mod tests {
             code: "E0102",
             message: "kind mismatch".to_string(),
             span: 10..15,
+            ..Default::default()
         };
         assert_eq!(
             d.to_string(),
@@ -84,6 +95,7 @@ mod tests {
             code: "W0101",
             message: "kinds lost".to_string(),
             span: 0..1,
+            ..Default::default()
         };
         assert!(!w.is_error());
         assert_eq!(w.to_string(), "warning[W0101]: kinds lost (at bytes 0..1)");

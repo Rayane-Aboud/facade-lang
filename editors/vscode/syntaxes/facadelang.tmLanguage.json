@@ -65,7 +65,7 @@
     "keyword": {
       "patterns": [
         {
-          "match": "\\b(dimension|unit|kind|extern|param|let|component|plan)\\b",
+          "match": "\\b(dimension|unit|kind|extern|param|let|check|component|plan)\\b",
           "name": "storage.type.facadelang"
         },
         {
@@ -75,7 +75,7 @@
       ]
     },
     "quantity": {
-      "match": "\\b(\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:\\s*(?!(?:dimension|unit|kind|extern|param|let|where|and|component|plan|install|on|Tol)\\b)([A-Za-z_][A-Za-z0-9_]*)(?:\\s*(\\^)\\s*(-?\\d+))?)?",
+      "match": "\\b(\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:\\s*(?!(?:dimension|unit|kind|extern|param|let|check|where|and|component|plan|install|on|Tol)\\b)([A-Za-z_][A-Za-z0-9_]*)(?:\\s*(\\^)\\s*(-?\\d+))?)?",
       "captures": {
         "1": { "name": "constant.numeric.facadelang" },
         "2": { "name": "keyword.other.unit.facadelang" },

@@ -3,7 +3,11 @@ use std::fs;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: facadec check <file.fcd>";
+const USAGE: &str = "usage: facadec check <file.fcd>
+
+Checks dimensions, units and kinds of quantity, design rules (`where`,
+`check`) and tolerance stack-ups. Construction plans (`plan`, `install`):
+preview, only the order of installation is checked.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();

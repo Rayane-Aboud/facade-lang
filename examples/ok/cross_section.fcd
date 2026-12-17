@@ -13,5 +13,5 @@ param width  : Width        = 60 mm
 param height : MemberLength = 3.6 m
 
 let section = depth * width                        -- inferred: CrossSectionArea
-let check   = section_check(section)
+let stress  = section_check(section)
 let mass : Mass = section * height * 2700 [kg/m^3] -- aluminium

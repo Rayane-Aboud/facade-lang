@@ -1,0 +1,15 @@
+-- expect: E0202
+-- A row that does not fit even at nominal: 3 × 1210 mm + 2 × 10 mm is
+-- 3650 mm, in a 3625 mm bay. The tolerances cannot save it.
+
+-- One kind above the three widths says they may be added and compared.
+kind ModuleWidth : Length
+kind PanelWidth  : ModuleWidth
+kind JointWidth  : ModuleWidth
+kind BayWidth    : ModuleWidth
+
+param panel : PanelWidth = 1210 mm +/- 2 mm
+param joint : JointWidth =   10 mm +/- 3 mm
+param bay   : BayWidth   = 3625 mm +/- 5 mm
+
+check 3 * panel + 2 * joint <= bay

@@ -2,23 +2,28 @@
 //! per typing rule; the rule names are in the comments.
 //!
 //! Besides its type, each expression also gets its SI value when it is known
-//! without running geometry (constant folding). The playground uses these
-//! values to draw the panel.
+//! without running geometry (constant folding): a nominal value and an
+//! interval, for tolerances (Feature 2). The playground uses these values to
+//! draw the panel, and design rules (`where`, `check`) are decided on them.
 
 use diagnostics::{Diagnostic, Span};
-use syntax::ast::{BinOp, Decl, DeclKind, Expr, ExprKind, Name, Predicate, Program};
+use syntax::ast::{
+    BinOp, Comparison, Decl, DeclKind, Expr, ExprKind, Name, Predicate, Program, Step,
+};
 
 use crate::dimension::Dimension;
 use crate::kind_expr::KindExpr;
+use crate::rules::{self, Outcome};
 use crate::signature::{Signature, error};
 use crate::types::Ty;
+use crate::value::Value;
 
 /// One entry of Γ: a declared value, its type, and its SI value if known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Binding {
     pub name: String,
     pub ty: Ty,
-    pub value: Option<f64>,
+    pub value: Option<Value>,
 }
 
 /// The result of checking a program.
@@ -30,14 +35,17 @@ pub struct Analysis {
 }
 
 /// The type of an expression, and its SI value if known.
-type Typed = (Ty, Option<f64>);
+type Typed = (Ty, Option<Value>);
 
 /// Check a parsed program, starting from the signature `sig` (the prelude).
-pub fn check_program(sig: Signature, program: &Program) -> Analysis {
+/// `source` is the program's text, quoted in the messages of design rules.
+pub fn check_program(sig: Signature, program: &Program, source: &str) -> Analysis {
     let mut checker = Checker {
         sig,
         env: Vec::new(),
         diags: Vec::new(),
+        source,
+        components: Vec::new(),
     };
     for decl in &program.decls {
         checker.declaration(decl);
@@ -48,15 +56,18 @@ pub fn check_program(sig: Signature, program: &Program) -> Analysis {
     }
 }
 
-struct Checker {
+struct Checker<'s> {
     /// Σ: grows when the program declares its own kinds, units or externs.
     sig: Signature,
     /// Γ: the values declared so far (section 3.1).
     env: Vec<Binding>,
     diags: Vec<Diagnostic>,
+    source: &'s str,
+    /// The components declared so far (Feature 3, preview).
+    components: Vec<String>,
 }
 
-impl Checker {
+impl Checker<'_> {
     // Declarations (section 3.5)
 
     fn declaration(&mut self, decl: &Decl) {
@@ -78,7 +89,7 @@ impl Checker {
                 self.bind(name, sigma, v);
                 // Checked with x in scope: `where thickness > 0 m`.
                 if let Some(p) = refinement {
-                    self.predicate(p);
+                    self.predicate(p, Rule::Where);
                 }
             }
             // D-Let
@@ -103,8 +114,18 @@ impl Checker {
                     self.bind(name, tau, v);
                 }
             }
-            // Feature 3, not checked yet.
-            DeclKind::Component { .. } | DeclKind::Plan { .. } => {}
+            // A design rule on several values (Feature 2).
+            DeclKind::Check { predicate } => self.predicate(predicate, Rule::Check),
+            // Feature 3 (preview): only the order of installation (K10).
+            DeclKind::Component { name, .. } => {
+                if self.components.contains(&name.text) {
+                    let message = format!("`{}` is already declared", name.text);
+                    self.report("E0107", message, name.span.clone());
+                } else {
+                    self.components.push(name.text.clone());
+                }
+            }
+            DeclKind::Plan { steps, .. } => self.plan(steps),
             // Declarations of concepts go to Σ.
             DeclKind::Dimension { .. }
             | DeclKind::Unit { .. }
@@ -113,8 +134,34 @@ impl Checker {
         }
     }
 
+    /// The order of a construction plan (decision K10, preview): in
+    /// `install A on B`, B must have been installed by an earlier step of the
+    /// same plan (E0301). Every component must be declared (E0103).
+    fn plan(&mut self, steps: &[Step]) {
+        let mut installed: Vec<&str> = Vec::new();
+        for step in steps {
+            for name in std::iter::once(&step.component).chain(&step.on) {
+                if !self.components.contains(&name.text) {
+                    let message = format!("unknown component `{}`", name.text);
+                    self.report("E0103", message, name.span.clone());
+                }
+            }
+            if let Some(on) = &step.on
+                && self.components.contains(&on.text)
+                && !installed.contains(&on.text.as_str())
+            {
+                let message = format!(
+                    "`{}` is installed on `{}`, but `{}` is not installed yet",
+                    step.component.text, on.text, on.text
+                );
+                self.report("E0301", message, step.span.clone());
+            }
+            installed.push(&step.component.text);
+        }
+    }
+
     /// `Γ ⊢ e : τ` and `τ ◁ σ`, for a declaration with a type annotation.
-    fn annotated(&mut self, e: &Expr, sigma: &Ty) -> Option<f64> {
+    fn annotated(&mut self, e: &Expr, sigma: &Ty) -> Option<Value> {
         let (tau, v) = self.expr(e)?;
         if !self.is_assignable(&tau, sigma) {
             self.mismatch(&tau, sigma, e.span.clone());
@@ -133,7 +180,7 @@ impl Checker {
     }
 
     /// `Γ, x : τ`, after checking `x ∉ Γ` (E0107).
-    fn bind(&mut self, name: &Name, ty: Ty, value: Option<f64>) {
+    fn bind(&mut self, name: &Name, ty: Ty, value: Option<Value>) {
         if self.lookup(&name.text).is_some() {
             let message = format!("`{}` is already declared", name.text);
             self.report("E0107", message, name.span.clone());
@@ -151,17 +198,87 @@ impl Checker {
         self.env.iter().find(|b| b.name == name)
     }
 
-    /// T-Cmp, for every comparison of a `where` clause (section 3.4).
-    fn predicate(&mut self, p: &Predicate) {
+    /// T-Cmp for every comparison of a `where` or `check` (section 3.4),
+    /// then the design rule itself, when its values are known (K8, K9).
+    fn predicate(&mut self, p: &Predicate, rule: Rule) {
         for c in &p.comparisons {
             let lhs = self.quantity_expr(&c.lhs);
             let rhs = self.quantity_expr(&c.rhs);
-            if let (Some((l, _)), Some((r, _))) = (lhs, rhs)
+            if let (Some((l, lv)), Some((r, rv))) = (lhs, rhs)
                 && self.same_dimension(&l, &r, c.span.clone()).is_some()
             {
                 self.unrelated_kinds(&l, &r, "compared", c.span.clone());
+                // An unknown value (a `param` without a default, a call):
+                // the rule cannot be decided here, which is not an error.
+                if let (Some(lv), Some(rv)) = (lv, rv) {
+                    self.decide(c, rule, lv, rv, &self.dim(&l));
+                }
             }
         }
+    }
+
+    /// Decide one comparison of a design rule (K8, K9):
+    ///
+    /// | Outcome | `where`, exact values | `where` with a tolerance, `check` |
+    /// |---------|-----------------------|-----------------------------------|
+    /// | true for every value | ok | ok |
+    /// | true at nominal only | — | W0201, with the worst case |
+    /// | false at nominal | E0201 | E0202 |
+    fn decide(&mut self, c: &Comparison, rule: Rule, l: Value, r: Value, d: &Dimension) {
+        let unit = self.rule_unit(c, d);
+        let show = |v: f64| show_value(v, d, unit.as_ref());
+        let text = &self.source[c.span.clone()];
+        let op = rules::symbol(c.op);
+        match rules::decide(c.op, l, r) {
+            Outcome::Holds => {}
+            Outcome::WorstCase(wl, wr) => {
+                let message = format!(
+                    "`{text}` holds at nominal ({} {op} {}), but not in the worst case \
+                     ({} {} {})",
+                    show(l.nominal),
+                    show(r.nominal),
+                    show(wl),
+                    rules::negate(c.op),
+                    show(wr),
+                );
+                self.report("W0201", message, c.span.clone());
+            }
+            Outcome::Fails { everywhere } => {
+                let exact = l.is_exact() && r.is_exact();
+                let (code, label) = match rule {
+                    Rule::Where if exact => ("E0201", "design rule"),
+                    Rule::Where => ("E0202", "design rule"),
+                    Rule::Check => ("E0202", "check"),
+                };
+                let mut sides = Vec::new();
+                for (e, v) in [(&c.lhs, l), (&c.rhs, r)] {
+                    if !matches!(e.kind, ExprKind::Quantity(_)) {
+                        let side = &self.source[e.span.clone()];
+                        sides.push(format!("`{side}` = {}", show(v.nominal)));
+                    }
+                }
+                let at = match (exact, everywhere) {
+                    (true, _) => "",
+                    (false, true) => " for every value within the tolerances",
+                    (false, false) => " at nominal",
+                };
+                let message = if sides.is_empty() {
+                    format!("the {label} `{text}` is false{at}")
+                } else {
+                    let verb = if sides.len() == 1 { "breaks" } else { "break" };
+                    format!("{} {verb} the {label} `{text}`{at}", sides.join(" and "))
+                };
+                self.report(code, message, c.span.clone());
+            }
+        }
+    }
+
+    /// The unit to show a rule's values in: the first unit of dimension `d`
+    /// written in the rule (`60 mm` in `pane < 60 mm`), else a default.
+    fn rule_unit(&self, c: &Comparison, d: &Dimension) -> Option<(String, f64)> {
+        let written = written_unit(&c.lhs).or_else(|| written_unit(&c.rhs));
+        let name = written.map(|span| &self.source[span]);
+        self.sig.display_unit(d, name)
     }
 
     // Expressions (section 3.3)
@@ -172,7 +289,7 @@ impl Checker {
             // T-Lit and T-Num: the value is normalised to SI.
             ExprKind::Quantity(q) => {
                 let (d, v) = self.sig.quantity(q, &mut self.diags)?;
-                Some((Ty::Quantity(d), Some(v)))
+                Some((Ty::Quantity(d), Some(Value::exact(v))))
             }
             // T-Var
             ExprKind::Name(name) => {
@@ -186,7 +303,7 @@ impl Checker {
             // T-Neg
             ExprKind::Neg(inner) => {
                 let (ty, v) = self.quantity_expr(inner)?;
-                Some((ty, v.map(|v| -v)))
+                Some((ty, v.map(Value::negate)))
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 // Both sides first, so errors in both are reported.
@@ -196,29 +313,36 @@ impl Checker {
                 match op {
                     BinOp::Add => Some((
                         self.add(&lt, &rt, e.span.clone())?,
-                        both(lv, rv, |a, b| a + b),
+                        both(lv, rv, Value::plus),
                     )),
                     BinOp::Sub => Some((
                         self.add(&lt, &rt, e.span.clone())?,
-                        both(lv, rv, |a, b| a - b),
+                        both(lv, rv, Value::minus),
                     )),
-                    BinOp::Mul => Some((self.mul(&lt, &rt), both(lv, rv, |a, b| a * b))),
-                    BinOp::Div => Some((self.div(&lt, &rt), both(lv, rv, |a, b| a / b))),
+                    BinOp::Mul => Some((self.mul(&lt, &rt), both(lv, rv, Value::times))),
+                    BinOp::Div => Some((self.div(&lt, &rt), both(lv, rv, Value::over))),
                 }
             }
             // T-Pow: raise the kind expression (decision K4).
             ExprKind::Power { base, power } => {
                 let (ty, v) = self.quantity_expr(base)?;
                 let k = kind_expr(&ty).pow(*power);
-                Some((self.sig.with_name(Ty::norm(k)), v.map(|v| v.powi(*power))))
+                let v = v.and_then(|v| v.powi(*power));
+                Some((self.sig.with_name(Ty::norm(k)), v))
             }
-            // T-Tol: the tolerance has the dimension of the value.
+            // T-Tol: the tolerance has the dimension of the value. The value
+            // is the interval `[v - t, v + t]` (Feature 2).
             ExprKind::Tolerance { value, tolerance } => {
                 let v = self.quantity_expr(value);
                 let t = self.quantity_expr(tolerance);
-                let ((vt, vv), (tt, _)) = (v?, t?);
+                let ((vt, vv), (tt, tv)) = (v?, t?);
                 self.same_dimension(&vt, &tt, tolerance.span.clone())?;
-                Some((vt, vv))
+                // The largest size of the tolerance, if it is itself an interval.
+                let t = tv.map(|t| t.lo.abs().max(t.hi.abs()));
+                Some((
+                    vt,
+                    both(vv, t.map(Value::exact), |v, t| v.tolerance(t.nominal)),
+                ))
             }
             ExprKind::Call { func, args } => self.call(func, args, e.span.clone()),
         }
@@ -263,7 +387,15 @@ impl Checker {
                 "`{a}` and `{b}` are {verb}, but they have no common kind, only the dimension `{d}`; \
                  declare a kind above both if this is intended"
             );
-            self.report("W0101", message, span);
+            let mut notes = vec![self.sig.chain(a).join(" → "), self.sig.chain(b).join(" → ")];
+            notes.push(format!("The closest common type is the plain `{d}`."));
+            self.diags.push(Diagnostic {
+                code: "W0101",
+                message,
+                span,
+                notes,
+                types: None,
+            });
         }
     }
 
@@ -349,7 +481,15 @@ impl Checker {
                 };
                 let message =
                     format!("kind mismatch: expected `{expected}`, found `{found}` ({detail})");
-                ("E0102", message)
+                let notes = self.kind_notes(found, expected);
+                self.diags.push(Diagnostic {
+                    code: "E0102",
+                    message,
+                    span,
+                    notes,
+                    types: Some((expected.to_string(), found.to_string())),
+                });
+                return;
             }
             (Some(_), Some(_)) => {
                 let message = format!(
@@ -365,6 +505,32 @@ impl Checker {
             }
         };
         self.report(code, message, span);
+    }
+
+    /// The note of a kind mismatch (E0102) or of unrelated kinds (W0101):
+    /// both chains up the kind tree, and why they do not fit.
+    ///
+    /// ```text
+    /// Inset → Length
+    /// Thickness → Length
+    /// They are both `Length`, but neither is a kind of the other.
+    /// ```
+    fn kind_notes(&self, found: &Ty, expected: &Ty) -> Vec<String> {
+        let (f, e) = (self.sig.chain(found), self.sig.chain(expected));
+        let reason = if matches!(found, Ty::Quantity(_)) {
+            format!("A plain `{found}` has no kind yet: it gets one where it is declared.")
+        } else if self.sig.is_subtype(expected, found) {
+            format!("Every `{expected}` is a `{found}`, but not every `{found}` is a `{expected}`.")
+        } else {
+            let common = self.sig.join(found, expected);
+            match common {
+                Ty::Quantity(d) => {
+                    format!("They are both `{d}`, but neither is a kind of the other.")
+                }
+                k => format!("They meet at `{k}`, but neither is a kind of the other."),
+            }
+        };
+        vec![f.join(" → "), e.join(" → "), reason]
     }
 
     /// `` `Thickness` (Length) `` for a kind, so messages also show the dimension.
@@ -388,9 +554,56 @@ impl Checker {
 }
 
 /// The value of `a ∘ b`, if both values are known and the result is finite.
-fn both(a: Option<f64>, b: Option<f64>, op: impl Fn(f64, f64) -> f64) -> Option<f64> {
-    let v = op(a?, b?);
-    v.is_finite().then_some(v)
+/// The value of `a ∘ b`, if both values are known and the result is finite
+/// (`None` for an overflow or a division by an interval around zero).
+fn both(
+    a: Option<Value>,
+    b: Option<Value>,
+    op: impl Fn(Value, Value) -> Option<Value>,
+) -> Option<Value> {
+    op(a?, b?)
+}
+
+/// Where a design rule comes from: its outcome codes differ (K8, K9).
+#[derive(Clone, Copy)]
+enum Rule {
+    Where,
+    Check,
+}
+
+/// The span of the first unit written in `e` (`mm` in `pane < 60 mm`).
+fn written_unit(e: &Expr) -> Option<Span> {
+    match &e.kind {
+        ExprKind::Quantity(q) => q.unit.as_ref().map(|u| u.span.clone()),
+        ExprKind::Neg(inner) | ExprKind::Power { base: inner, .. } => written_unit(inner),
+        ExprKind::Binary { lhs, rhs, .. } => written_unit(lhs).or_else(|| written_unit(rhs)),
+        ExprKind::Tolerance { value, tolerance } => {
+            written_unit(value).or_else(|| written_unit(tolerance))
+        }
+        ExprKind::Name(_) | ExprKind::Call { .. } => None,
+    }
+}
+
+/// `80 mm`, `3632 mm` or `2.5 Length * Time^-1`: an SI value in `unit`,
+/// rounded so that floating-point noise does not show.
+fn show_value(si: f64, d: &Dimension, unit: Option<&(String, f64)>) -> String {
+    let (v, name) = match unit {
+        Some((name, scale)) => (si / scale, name.clone()),
+        None if d.is_dimensionless() => (si, String::new()),
+        None => (si, d.to_string()),
+    };
+    let mut text = format!("{v:.6}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    if text == "-0" {
+        text = "0".to_string();
+    }
+    if name.is_empty() {
+        text
+    } else {
+        format!("{text} {name}")
+    }
 }
 
 /// `k(τ)` for a quantity type (section 2.9). Callers have checked that τ
@@ -445,7 +658,7 @@ mod tests {
             .iter()
             .find(|b| b.name == name)
             .expect("declared");
-        b.value.expect("value is known")
+        b.value.expect("value is known").nominal
     }
 
     // The Fig. 5 program (section 5.6)
@@ -623,6 +836,161 @@ mod tests {
             codes(&with("let m : Mass = area(s) * t * 2500 [kg/m^3]")),
             Vec::<&str>::new()
         );
+    }
+
+    // Design rules: `where` and `check` (decisions K8 and K9)
+
+    #[test]
+    fn a_broken_where_is_e0201() {
+        assert_eq!(
+            codes("param t : Thickness = 80 mm where t > 6 mm and t < 60 mm"),
+            vec!["E0201"]
+        );
+        assert_eq!(
+            codes("param t : Thickness = 24 mm where t > 6 mm and t < 60 mm"),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn each_broken_comparison_is_reported() {
+        assert_eq!(
+            codes("param t : Thickness = 80 mm where t < 60 mm and t < 70 mm"),
+            vec!["E0201", "E0201"]
+        );
+    }
+
+    #[test]
+    fn rules_compare_up_to_rounding() {
+        // 1000 mm is 1000 * 0.001 in SI, which is not exactly 1.0.
+        assert_eq!(
+            codes("param t : Thickness = 1000 mm where t <= 1 m and t >= 1 m"),
+            Vec::<&str>::new()
+        );
+        assert_eq!(codes("check 1000 mm == 1 m"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn an_unknown_value_is_not_decided() {
+        // No default: the rule cannot be decided here, which is not an error.
+        assert_eq!(
+            codes("param t : Thickness where t > 0 m"),
+            Vec::<&str>::new()
+        );
+        // A call has no known value either.
+        assert_eq!(
+            codes("param s : Surface\ncheck area(s) > 100 [m^2]"),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_where_with_a_tolerance_can_warn() {
+        assert_eq!(
+            codes("param t : Thickness = 7 mm +/- 2 mm where t > 6 mm"),
+            vec!["W0201"]
+        );
+        assert_eq!(
+            codes("param t : Thickness = 5 mm +/- 2 mm where t > 6 mm"),
+            vec!["E0202"]
+        );
+        assert_eq!(
+            codes("param t : Thickness = 9 mm +/- 2 mm where t > 6 mm"),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_false_check_is_e0202_even_without_tolerance() {
+        assert_eq!(codes("check 2 m < 1 m"), vec!["E0202"]);
+        assert_eq!(codes("check 1 m < 2 m"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn check_is_type_checked_first() {
+        assert_eq!(codes("check 1 m < 2 s"), vec!["E0101"]);
+        assert_eq!(codes("check x < 2 m"), vec!["E0103"]);
+    }
+
+    #[test]
+    fn values_carry_their_interval() {
+        let analysis = analyse("let x = 3 * (1200 mm +/- 2 mm)");
+        let v = analysis.bindings[0].value.expect("known");
+        assert!((v.nominal - 3.6).abs() < 1e-12);
+        assert!((v.lo - 3.594).abs() < 1e-12 && (v.hi - 3.606).abs() < 1e-12);
+    }
+
+    #[test]
+    fn messages_show_values_in_the_unit_of_the_rule() {
+        let d = analyse("param t : Thickness = 80 mm where t < 60 mm").diagnostics;
+        assert_eq!(
+            d[0].message,
+            "`t` = 80 mm breaks the design rule `t < 60 mm`"
+        );
+    }
+
+    // Construction order (decision K10, preview)
+
+    const PARTS: &str = "component frame : Solid\ncomponent glazing : Solid\n";
+
+    #[test]
+    fn install_on_a_part_not_installed_yet_is_e0301() {
+        let wrong = format!("{PARTS}plan facade {{ install glazing on frame; install frame; }}");
+        assert_eq!(codes(&wrong), vec!["E0301"]);
+        let right = format!("{PARTS}plan facade {{ install frame; install glazing on frame; }}");
+        assert_eq!(codes(&right), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn each_plan_starts_empty() {
+        let source =
+            format!("{PARTS}plan a {{ install frame; }}\nplan b {{ install glazing on frame; }}");
+        assert_eq!(codes(&source), vec!["E0301"]);
+    }
+
+    #[test]
+    fn unknown_component_is_e0103() {
+        assert_eq!(
+            codes(&format!(
+                "{PARTS}plan p {{ install frame; install sealant on frame; }}"
+            )),
+            vec!["E0103"]
+        );
+    }
+
+    // Kind chains in notes (milestone F)
+
+    #[test]
+    fn kind_mismatch_has_both_chains_as_notes() {
+        let d = analyse(&with("let p = thicken(s, i)")).diagnostics;
+        assert_eq!(d[0].code, "E0102");
+        assert_eq!(
+            d[0].notes,
+            vec![
+                "Inset → Length",
+                "Thickness → Length",
+                "They are both `Length`, but neither is a kind of the other."
+            ]
+        );
+        assert_eq!(
+            d[0].types,
+            Some(("Thickness".to_string(), "Inset".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_too_general_kind_says_so() {
+        let source = "kind GlassThickness : Thickness\n\
+                      extern laminate(GlassThickness) -> Mass\n\
+                      param t : Thickness = 6 mm\n\
+                      let m = laminate(t)";
+        let d = analyse(source).diagnostics;
+        assert_eq!(
+            d[0].notes[2],
+            "Every `GlassThickness` is a `Thickness`, but not every `Thickness` is a `GlassThickness`."
+        );
+        assert_eq!(d[0].notes[0], "Thickness → Length");
+        assert_eq!(d[0].notes[1], "GlassThickness → Thickness → Length");
     }
 
     // Named products (decision K6)

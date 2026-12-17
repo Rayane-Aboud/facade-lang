@@ -76,12 +76,12 @@ impl<'a> Parser<'a> {
         use TokenKind::*;
         matches!(
             self.peek(),
-            Dimension | Unit | Kind | Extern | Param | Let | Component | Plan | Eof
+            Dimension | Unit | Kind | Extern | Param | Let | Check | Component | Plan | Eof
         )
     }
 
     /// `decl = dimension_decl | unit_decl | kind_decl | extern_decl
-    ///        | param_decl | let_decl | component_decl | plan_decl ;`
+    ///        | param_decl | let_decl | check_decl | component_decl | plan_decl ;`
     ///
     /// The first keyword decides which one.
     fn decl(&mut self) -> Option<Decl> {
@@ -93,6 +93,12 @@ impl<'a> Parser<'a> {
             TokenKind::Extern => self.extern_decl()?,
             TokenKind::Param => self.param_decl()?,
             TokenKind::Let => self.let_decl()?,
+            TokenKind::Check => {
+                self.advance();
+                DeclKind::Check {
+                    predicate: self.predicate()?,
+                }
+            }
             TokenKind::Component => self.component_decl()?,
             TokenKind::Plan => self.plan_decl()?,
             _ => {
@@ -316,6 +322,7 @@ impl<'a> Parser<'a> {
                           toleranced values"
                     .to_string(),
                 span: self.tokens[self.pos].span.clone(),
+                ..Default::default()
             });
             return None;
         }
@@ -567,6 +574,7 @@ impl<'a> Parser<'a> {
                     code: "E0003",
                     message: format!("a power must be a whole number, found `{text}`"),
                     span: token.span,
+                    ..Default::default()
                 });
                 None
             }
@@ -585,6 +593,7 @@ impl<'a> Parser<'a> {
                 code: "E0004",
                 message: format!("number `{text}` is too large"),
                 span: token.span.clone(),
+                ..Default::default()
             });
             None
         }
@@ -668,6 +677,7 @@ impl<'a> Parser<'a> {
             code: "E0002",
             message: format!("expected {expected}, found {}", found.kind.describe()),
             span: found.span.clone(),
+            ..Default::default()
         });
     }
 
@@ -832,6 +842,7 @@ mod tests {
                 show_expr(value)
             ),
             DeclKind::Component { name, ty } => format!("(component {} {})", name.text, ty.text),
+            DeclKind::Check { predicate } => format!("(check {})", show_predicate(predicate)),
             DeclKind::Plan { name, steps } => {
                 let mut parts = vec![format!("plan {}", name.text)];
                 parts.extend(steps.iter().map(|s| match &s.on {
@@ -1226,6 +1237,14 @@ mod tests {
         assert_eq!(
             decl_ok("param t : Thickness where t > 0 m and t <= 2 m"),
             "(param t Thickness _ (where (> t (0 m)) (<= t (2 m))))"
+        );
+    }
+
+    #[test]
+    fn decl_check() {
+        assert_eq!(
+            decl_ok("check 3 * panel <= bay and bay > 0 m"),
+            "(check (where (<= (* 3 panel) bay) (> bay (0 m))))"
         );
     }
 

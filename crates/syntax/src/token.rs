@@ -26,6 +26,8 @@ pub enum TokenKind {
     And,
     /// A value with a tolerance (an interval): `Tol<Length, 2.5 mm>`.
     Tol,
+    /// A design rule on several values: `check 3 * panel <= bay`.
+    Check,
 
     // Keywords: construction (Feature 3)
     /// A physical part, installed exactly once: `component f1 : Frame`.
@@ -88,6 +90,7 @@ impl TokenKind {
             Where => "`where`",
             And => "`and`",
             Tol => "`Tol`",
+            Check => "`check`",
             Component => "`component`",
             Plan => "`plan`",
             Install => "`install`",
@@ -143,6 +146,7 @@ pub fn keyword(word: &str) -> Option<TokenKind> {
         "install" => Some(Install),
         "on" => Some(On),
         "Tol" => Some(Tol),
+        "check" => Some(Check),
         _ => None,
     }
 }
@@ -167,6 +171,7 @@ mod tests {
             ("install", TokenKind::Install),
             ("on", TokenKind::On),
             ("Tol", TokenKind::Tol),
+            ("check", TokenKind::Check),
         ];
         for (word, kind) in cases {
             assert_eq!(keyword(word), Some(kind), "word: {word}");

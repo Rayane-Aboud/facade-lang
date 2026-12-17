@@ -29,7 +29,7 @@ digit   = "0" … "9" ;
 **Keywords** (reserved, cannot be names):
 
 ```
-dimension  unit  kind  extern  param  let  where  and
+dimension  unit  kind  extern  param  let  check  where  and
 component  plan  install  on  Tol
 ```
 
@@ -53,7 +53,8 @@ the line. The lexer always takes the longest match, so `<=` is one token, not
 program        = { decl } ;
 
 decl           = dimension_decl | unit_decl | kind_decl | extern_decl
-               | param_decl | let_decl | component_decl | plan_decl ;
+               | param_decl | let_decl | check_decl
+               | component_decl | plan_decl ;
 
 dimension_decl = "dimension" , IDENT , [ "=" , dim_type ] ;
 unit_decl      = "unit" , IDENT , ( ":" , IDENT | "=" , quantity ) ;
@@ -64,6 +65,7 @@ extern_decl    = "extern" , IDENT , "(" , [ type , { "," , type } ] , ")" ,
 param_decl     = "param" , IDENT , ":" , type , [ "=" , expr ] ,
                  [ "where" , predicate ] ;
 let_decl       = "let" , IDENT , [ ":" , type ] , "=" , expr ;
+check_decl     = "check" , predicate ;              (* a design rule, Feature 2 *)
 component_decl = "component" , IDENT , ":" , IDENT ;
 plan_decl      = "plan" , IDENT , "{" , { step } , "}" ;
 step           = "install" , IDENT , [ "on" , IDENT ] , ";" ;

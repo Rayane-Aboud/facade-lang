@@ -3,8 +3,10 @@ use diagnostics::Diagnostic;
 pub mod checker;
 pub mod dimension;
 pub mod kind_expr;
+pub mod rules;
 pub mod signature;
 pub mod types;
+pub mod value;
 
 use checker::Analysis;
 use signature::Signature;
@@ -48,7 +50,7 @@ pub fn analyse(source: &str) -> Analysis {
             bindings: Vec::new(),
         };
     }
-    checker::check_program(prelude_signature(), &program)
+    checker::check_program(prelude_signature(), &program, source)
 }
 
 /// Check a whole FacadeLang program. An empty result means it is accepted.

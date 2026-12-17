@@ -5,23 +5,28 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import init, { check, prelude } from "./pkg/facadelang.js";
+import { ready, check, prelude } from "./checker.js";
 
 // The example programs, copied from examples/ by build.sh. The first one is
 // shown when the page opens.
 const EXAMPLES = [
+  { group: "Scenarios", file: "err/fig5_swap.fcd", title: "The swapped panel → E0102" },
+  { group: "Scenarios", file: "err/laundering.fcd", title: "Laundering, fixed by the kind algebra → E0102" },
+  { group: "Scenarios", file: "err/torque_for_work.fcd", title: "Torque is not work → E0102" },
+  { group: "Scenarios", file: "err/pane_too_thick.fcd", title: "A design rule from the specification → E0201" },
+  { group: "Scenarios", file: "warn/stack_up.fcd", title: "Tolerance stack-up → W0201" },
+  { group: "Scenarios", file: "err/install_order.fcd", title: "Installation order (preview) → E0301" },
   { file: "ok/tower.fcd", title: "Twisting tower: angle, ratio and count as kinds ✓" },
   { file: "ok/building.fcd", title: "Office building: 4 façades, floors, core ✓" },
   { file: "ok/facade.fcd", title: "Curtain-wall façade, 8 × 6 bays ✓" },
-  { file: "err/fig5_swap.fcd", title: "Fig. 5 swap → E0102 kind mismatch" },
   { file: "ok/fig5_panel.fcd", title: "Fig. 5 panel, typed ✓" },
   { file: "ok/glazing.fcd", title: "User-defined unit and kind; Mass inferred ✓" },
   { file: "err/relabel.fcd", title: "Relabelling an Inset as a Thickness → E0102" },
-  { file: "err/laundering.fcd", title: "Laundering an Inset through arithmetic → E0102" },
   { file: "ok/torque.fcd", title: "Named product: Force × LeverArm is a Torque ✓" },
-  { file: "err/torque_for_work.fcd", title: "Torque passed as Work → E0102" },
   { file: "warn/compound_siblings.fcd", title: "Torque + Work → W0101 warning" },
   { file: "ok/cross_section.fcd", title: "Cross-section area kept through a mass calculation ✓" },
+  { file: "err/row_too_long.fcd", title: "Row too long even at nominal → E0202" },
+  { file: "warn/dependency.fcd", title: "A false warning: the dependency problem → W0201" },
   { file: "ok/beam.fcd", title: "Kind tree: wall thickness and beam span ✓" },
   { file: "err/wall_for_span.fcd", title: "Wall thickness passed as a beam span → E0102" },
   { file: "warn/thickness_plus_span.fcd", title: "Wall thickness + beam span → W0101 warning" },
@@ -54,7 +59,7 @@ const SURFACE_COLOR = 0x6c8ebf;
 CodeMirror.defineSimpleMode("facadelang", {
   start: [
     { regex: /--.*/, token: "comment" },
-    { regex: /\b(?:dimension|unit|kind|extern|param|let|where|and|component|plan|install|on)\b/, token: "keyword" },
+    { regex: /\b(?:dimension|unit|kind|extern|param|let|check|where|and|component|plan|install|on)\b/, token: "keyword" },
     { regex: /\b(?:Curve|Surface|Solid|Tol)\b/, token: "builtin" },
     { regex: /[A-Z][A-Za-z0-9_]*/, token: "type" },
     { regex: /\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/, token: "number" },
@@ -75,11 +80,20 @@ let view = null;
 let fitNext = true; // frame the camera on the next geometry (after loading an example)
 
 async function main() {
+  // Scenarios first, then designs and single-bug files, as option groups.
+  const groups = new Map();
   for (const example of EXAMPLES) {
+    const name = example.group ?? (example.file.startsWith("ok/") ? "Designs" : "One bug per file");
+    if (!groups.has(name)) {
+      const group = document.createElement("optgroup");
+      group.label = name;
+      groups.set(name, group);
+      select.append(group);
+    }
     const option = document.createElement("option");
     option.value = example.file;
     option.textContent = example.title;
-    select.append(option);
+    groups.get(name).append(option);
   }
   setupTabs();
   try {
@@ -88,7 +102,7 @@ async function main() {
     setBanner("bad", `The 3D view needs WebGL, which is not available here (${err.message}).`);
   }
   try {
-    await init();
+    await ready;
   } catch (err) {
     setStatus("bad", `could not load the checker (WebAssembly): ${err}`);
     return;
@@ -99,7 +113,23 @@ async function main() {
     timer = setTimeout(run, 150);
   });
   select.addEventListener("change", () => loadExample(select.value));
-  await loadExample(EXAMPLES[0].file);
+  // "Open in the playground" from a scenario (story.js).
+  window.addEventListener("facadelang:load", (event) => {
+    const { file, source } = event.detail;
+    if (file) {
+      select.value = file;
+      loadExample(file);
+    } else {
+      fitNext = true;
+      editor.setValue(source);
+      run();
+    }
+    document.getElementById("playground").scrollIntoView({ behavior: "smooth" });
+  });
+  // The first design (not a scenario) is shown when the page opens.
+  const first = EXAMPLES.find((e) => !e.group).file;
+  select.value = first;
+  await loadExample(first);
 }
 
 async function loadExample(file) {
@@ -165,7 +195,10 @@ function showBindings(bindings) {
     const row = document.createElement("tr");
     // A kept kind such as `Thickness * Length^2` also shows its dimension.
     const type = b.dimension && b.dimension !== b.type ? `${b.type}  (${b.dimension})` : b.type;
-    for (const text of [b.name, type, b.value === null ? "—" : fmt(b.value)]) {
+    // A value with a tolerance also shows its interval (Feature 2).
+    const range = b.interval ? `  [${fmt(b.interval[0])}, ${fmt(b.interval[1])}]` : "";
+    const value = b.value === null ? "—" : fmt(b.value) + range;
+    for (const text of [b.name, type, value]) {
       const cell = document.createElement("td");
       cell.textContent = text;
       row.append(cell);

@@ -25,6 +25,11 @@ struct JsDiagnostic {
     end_column: usize,
     /// The same text as the CLI prints, without colours.
     rendered: String,
+    /// Lines that explain the reason (for E0102, both kind chains).
+    notes: Vec<String>,
+    /// For a type mismatch: the expected and the found type.
+    expected: Option<String>,
+    found: Option<String>,
 }
 
 /// One entry of the final environment Γ.
@@ -36,8 +41,10 @@ struct JsBinding {
     /// The dimension of the type, or `null` for geometry. With kept kinds
     /// (decision K4) the type alone, `Thickness * Length^2`, hides it.
     dimension: Option<String>,
-    /// The SI value, or `null` when it is not known (geometry, calls).
+    /// The SI value (nominal), or `null` when it is not known (geometry, calls).
     value: Option<f64>,
+    /// `[lo, hi]` in SI for a value with a tolerance, else `null`.
+    interval: Option<[f64; 2]>,
 }
 
 /// One step of the dataflow: `let name = call(args)`.
@@ -62,6 +69,15 @@ struct JsAnalysis {
     diagnostics: Vec<JsDiagnostic>,
     bindings: Vec<JsBinding>,
     steps: Vec<JsStep>,
+    /// The kind tree, prelude and program: each kind and its parent.
+    kinds: Vec<JsKind>,
+}
+
+/// One edge of the kind tree: `{"kind": "Thickness", "parent": "Length"}`.
+#[derive(Serialize)]
+struct JsKind {
+    kind: String,
+    parent: String,
 }
 
 /// Check a program. Returns its errors, the types of its names and its
@@ -84,6 +100,9 @@ pub fn check(source: &str) -> String {
                 end_line,
                 end_column,
                 rendered: diagnostics::render(d, "main.fcd", source, false),
+                notes: d.notes.clone(),
+                expected: d.types.as_ref().map(|(e, _)| e.clone()),
+                found: d.types.as_ref().map(|(_, f)| f.clone()),
             }
         })
         .collect();
@@ -95,13 +114,20 @@ pub fn check(source: &str) -> String {
             name: b.name.clone(),
             ty: b.ty.to_string(),
             dimension: sig.dim(&b.ty).map(|d| d.to_string()),
-            value: b.value,
+            value: b.value.map(|v| v.nominal),
+            interval: b.value.filter(|v| !v.is_exact()).map(|v| [v.lo, v.hi]),
         })
+        .collect();
+    let kinds = sig
+        .kind_tree()
+        .into_iter()
+        .map(|(kind, parent)| JsKind { kind, parent })
         .collect();
     let result = JsAnalysis {
         diagnostics,
         bindings,
         steps: steps(source),
+        kinds,
     };
     serde_json::to_string(&result).expect("plain data always converts to JSON")
 }
@@ -217,6 +243,9 @@ mod tests {
         let result = json(SWAP);
         let d = &result["diagnostics"][0];
         assert_eq!(d["code"], "E0102");
+        assert_eq!(d["expected"], "Thickness");
+        assert_eq!(d["found"], "Inset");
+        assert_eq!(d["notes"][0], "Inset → Length");
         assert_eq!(d["line"], 13);
         assert_eq!(d["column"], 26);
         assert_eq!(d["end_column"], 31);
@@ -252,6 +281,25 @@ mod tests {
         assert_eq!(d["code"], "W0101");
         assert_eq!(d["severity"], "warning");
         assert_eq!(json(SWAP)["diagnostics"][0]["severity"], "error");
+    }
+
+    #[test]
+    fn values_with_a_tolerance_have_an_interval() {
+        let result = json("let x = 1200 mm +/- 2 mm\nlet y = 1 m");
+        let x = find(&result, "bindings", "x");
+        assert_eq!(x["value"], 1.2);
+        let [lo, hi] = [&x["interval"][0], &x["interval"][1]].map(|v| v.as_f64().unwrap());
+        assert!((lo - 1.198).abs() < 1e-12 && (hi - 1.202).abs() < 1e-12);
+        assert_eq!(find(&result, "bindings", "y")["interval"], Value::Null);
+    }
+
+    #[test]
+    fn the_kind_tree_is_exposed() {
+        let result = json("kind GlassThickness : Thickness");
+        let kinds = result["kinds"].as_array().unwrap();
+        let edge = |k: &str| kinds.iter().find(|e| e["kind"] == k).unwrap()["parent"].clone();
+        assert_eq!(edge("GlassThickness"), "Thickness");
+        assert_eq!(edge("Thickness"), "Length");
     }
 
     #[test]

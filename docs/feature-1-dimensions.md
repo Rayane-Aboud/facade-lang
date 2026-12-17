@@ -423,6 +423,8 @@ otherwise their root `Q(d)`, with W0101 as for siblings.
 | K6 | A named product is an alias for its kind expression | names can never contradict the group laws |
 | K7 | Subtyping of kind expressions is monotone in positive factors only | covariance is clear; contravariance is open |
 
+K8 and K9, for design rules and tolerances, are in `feature-2-tolerances.md`.
+
 ## 3. Typing rules
 
 ### 3.1 Notation
